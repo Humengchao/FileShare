@@ -1,0 +1,43 @@
+# 服务器端编排: fileshare + nginx(强制HTTPS) + certbot(证书自动续期)
+# 部署位置: /opt/fileshare/docker-compose.yml
+# 首次部署步骤见仓库 README「自动部署」章节 (先跑 init-ssl.sh 签出证书)
+services:
+  fileshare:
+    image: ghcr.io/humengchao/fileshare:latest
+    container_name: fileshare
+    restart: unless-stopped
+    # 不直接对公网暴露端口, 统一走 nginx 反代
+    expose:
+      - "8080"
+    volumes:
+      # 数据库 + 上传文件 + config.yaml 全部持久化在这里
+      - ./data:/app/data
+    env_file:
+      # 密钥只存在服务器本机, chmod 600, 不经过 GitHub
+      - ./fileshare.env
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: fileshare-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    depends_on:
+      - fileshare
+    # 每 6 小时平滑 reload, 让续期后的新证书生效 (reload 不断连接)
+    command: /bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g "daemon off;"'
+
+  certbot:
+    image: certbot/certbot
+    container_name: fileshare-certbot
+    restart: unless-stopped
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    # 每 12 小时检查一次, 证书临近 30 天到期才会真正续签 (webroot 方式, 不占端口)
+    entrypoint: /bin/sh -c 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot; sleep 12h & wait $${!}; done'

@@ -1,0 +1,16 @@
+# 编译产物
+/fileshare
+fileshare.exe
+
+# 运行时数据: SQLite 数据库(含密码哈希/会话) + 用户上传的文件
+/data/
+
+# 本地配置: 可能含 OSS 密钥, 只提交 config.example.yaml
+/config.yaml
+
+# 环境变量文件: 存放密钥, 永远不提交
+.env
+*.env
+
+# 日志
+*.log

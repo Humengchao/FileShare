@@ -1,0 +1,9 @@
+.git
+.github
+data/
+fileshare
+config.yaml
+*.log
+*.env
+README.md
+deploy/

@@ -1,0 +1,73 @@
+name: Build and Deploy
+
+# main 分支代码变动时自动构建镜像并部署到服务器
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "deploy/**"
+
+# 同一时间只保留最新一次部署, 旧的排队任务自动取消
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # 推送镜像到 GHCR 需要
+    steps:
+      - uses: actions/checkout@v4
+
+      # GHCR 镜像名必须小写, 这里统一转小写
+      - name: Set image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fileshare" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy to server over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          # 密码认证; 更安全的做法是换成专用部署密钥: key: ${{ secrets.SSH_KEY }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          port: ${{ secrets.SSH_PORT }}
+          script: |
+            set -e
+            cd /opt/fileshare
+            docker compose pull
+            docker compose up -d
+            docker image prune -f
+            sleep 2
+            docker compose exec -T fileshare wget -qO /dev/null http://localhost:8080/ && echo "deploy OK"
+
+# 如果服务器在国内拉 ghcr.io 慢, 可改用阿里云容器镜像服务(ACR, 个人版免费):
+# 1. ACR 控制台建命名空间和仓库, 获取专属域名如 registry.cn-hangzhou.aliyuncs.com
+# 2. 上面 Login/IMAGE 换成:
+#      registry: registry.cn-hangzhou.aliyuncs.com
+#      username: ${{ secrets.ACR_USERNAME }}
+#      password: ${{ secrets.ACR_PASSWORD }}
+#      IMAGE=registry.cn-hangzhou.aliyuncs.com/<命名空间>/fileshare
+# 3. 服务器端 compose 里镜像名同步修改, 并 docker login 一次

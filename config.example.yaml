@@ -1,0 +1,31 @@
+# FileShare 配置模板
+# 使用方法: cp config.example.yaml config.yaml 然后按需修改。
+# config.yaml 已被 .gitignore 忽略, 不会进入版本库。
+#
+# 所有敏感字段都支持环境变量注入(优先级高于本文件), 公开部署推荐只用环境变量:
+#   FS_LISTEN                 监听地址
+#   FS_DATA_DIR               数据目录
+#   FS_ADMIN_PASSWORD         首次启动时管理员 admin 的初始密码
+#   FS_OSS_ENABLED            1/true 启用 OSS
+#   FS_OSS_ENDPOINT           OSS endpoint
+#   FS_OSS_BUCKET             OSS bucket 名
+#   FS_OSS_PREFIX             对象前缀
+#   FS_OSS_ACCESS_KEY_ID      RAM 子账号 AccessKey ID   (不要写进任何文件!)
+#   FS_OSS_ACCESS_KEY_SECRET  RAM 子账号 AccessKey Secret (不要写进任何文件!)
+
+listen: ":8080"
+data_dir: "./data"          # SQLite 数据库和本地文件存放目录
+default_access: "public"    # 根目录默认权限: public(公开) / login(登录可下载) / private(仅管理员)
+default_storage: "local"    # 新上传文件默认存储位置: local / oss
+max_storage_gb: 50          # 全站占用磁盘空间上限(GB), 0 表示不限制
+max_upload_mb: 4096         # 单文件上传大小上限(MB), 0 表示不限制
+
+# 阿里云对象存储(OSS)
+# 密钥请通过环境变量传入, 此处留空即可
+oss:
+  enabled: false
+  endpoint: "oss-cn-hangzhou.aliyuncs.com"
+  bucket: ""
+  access_key_id: ""
+  access_key_secret: ""
+  prefix: "fileshare/"

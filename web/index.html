@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FileShare 文件共享</title>
+<script>
+document.documentElement.dataset.theme =
+  localStorage.getItem("fs_theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%234f6ef7'/><path d='M22 34a8 8 0 0 1 8-8h12l8 8h22a8 8 0 0 1 8 8v24a8 8 0 0 1-8 8H30a8 8 0 0 1-8-8z' fill='white'/></svg>">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo" onclick="goHome()">
+    <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+    FileShare
+  </div>
+  <div class="searchbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+    <input id="searchInput" type="search" placeholder="搜索文件…" autocomplete="off">
+  </div>
+  <div class="topbar-right">
+    <div class="usage" id="usageBox" title="全站存储用量">
+      <div class="usage-bar"><div class="usage-fill" id="usageFill"></div></div>
+      <span class="usage-text" id="usageText"></span>
+    </div>
+    <button class="iconbtn" id="btnTheme" title="切换深色/浅色模式"></button>
+    <div id="userArea" style="display:flex;align-items:center;gap:8px"></div>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab active" data-view="files">文件</button>
+  <button class="tab" data-view="shares" id="tabShares" hidden>我的分享</button>
+  <button class="tab" data-view="trash" id="tabTrash" hidden>回收站</button>
+  <button class="tab" data-view="admin" id="tabAdmin" hidden>管理</button>
+</nav>
+
+<main id="main">
+  <!-- 文件视图 -->
+  <section id="viewFiles">
+    <div class="toolbar">
+      <button class="btn primary" id="btnUpload" hidden></button>
+      <button class="btn" id="btnUploadDir" hidden></button>
+      <button class="btn" id="btnMkdir" hidden></button>
+      <input type="file" id="fileInput" multiple hidden>
+      <input type="file" id="dirInput" webkitdirectory hidden>
+      <select id="storageSelect" class="btn" hidden>
+        <option value="local">存到本地磁盘</option>
+        <option value="oss">存到阿里云 OSS</option>
+      </select>
+      <span class="spacer"></span>
+      <span id="batchOps" hidden>
+        <button class="btn" id="btnBatchMove">移动到…</button>
+        <button class="btn danger" id="btnBatchDelete">删除</button>
+      </span>
+    </div>
+    <div class="breadcrumb" id="breadcrumb"></div>
+    <div class="dropzone" id="dropzone">
+      <table class="filelist">
+        <thead><tr>
+          <th class="col-check"><input type="checkbox" id="checkAll"></th>
+          <th class="sortable" data-sort="name">名称<span class="arrow"></span></th>
+          <th class="col-size sortable" data-sort="size">大小<span class="arrow"></span></th>
+          <th class="col-access">权限</th>
+          <th class="col-dl">下载</th>
+          <th class="col-time sortable" data-sort="time">时间<span class="arrow"></span></th>
+          <th class="col-ops"></th>
+        </tr></thead>
+        <tbody id="fileBody"></tbody>
+      </table>
+      <div class="empty" id="emptyHint" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        <p>这里还没有文件</p>
+      </div>
+      <div class="drop-hint">松开鼠标上传到当前文件夹</div>
+    </div>
+    <div class="statusbar" id="listStatus"></div>
+    <div id="uploadProgress"></div>
+  </section>
+
+  <!-- 分享列表 -->
+  <section id="viewShares" hidden>
+    <table class="filelist">
+      <thead><tr><th>文件</th><th>链接</th><th>提取码</th><th>下载</th><th>有效期</th><th></th></tr></thead>
+      <tbody id="shareBody"></tbody>
+    </table>
+    <div class="empty" id="shareEmpty" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      <p>还没有创建过分享</p>
+    </div>
+  </section>
+
+  <!-- 回收站 -->
+  <section id="viewTrash" hidden>
+    <div class="toolbar">
+      <span class="hint">回收站中的文件仍占用存储空间，彻底删除后才会释放</span>
+      <span class="spacer"></span>
+      <button class="btn danger" id="btnPurgeAll">清空回收站</button>
+    </div>
+    <table class="filelist">
+      <thead><tr><th>名称</th><th class="col-size">大小</th><th class="col-time">删除时间</th><th class="col-ops"></th></tr></thead>
+      <tbody id="trashBody"></tbody>
+    </table>
+    <div class="empty" id="trashEmpty" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
+      <p>回收站是空的</p>
+    </div>
+  </section>
+
+  <!-- 管理 -->
+  <section id="viewAdmin" hidden>
+    <h3>存储统计</h3>
+    <div class="stats" id="statsBox"></div>
+    <h3>下载排行</h3>
+    <table class="filelist"><tbody id="topBody"></tbody></table>
+    <h3>用户管理</h3>
+    <div class="toolbar">
+      <button class="btn primary" id="btnAddUser">＋ 添加用户</button>
+    </div>
+    <table class="filelist">
+      <thead><tr><th>用户名</th><th>角色</th><th>创建时间</th><th></th></tr></thead>
+      <tbody id="userBody"></tbody>
+    </table>
+  </section>
+</main>
+
+<!-- 登录 -->
+<dialog id="dlgLogin">
+  <form method="dialog" class="dlg-form" id="loginForm">
+    <h3><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>登录 FileShare</h3>
+    <input id="loginUser" placeholder="用户名" required autocomplete="username">
+    <input id="loginPass" type="password" placeholder="密码" required autocomplete="current-password">
+    <div class="dlg-actions">
+      <button class="btn" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" id="btnDoLogin" value="ok">登录</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 修改密码 -->
+<dialog id="dlgPassword">
+  <form method="dialog" class="dlg-form">
+    <h3>修改密码</h3>
+    <input id="pwOld" type="password" placeholder="原密码" autocomplete="current-password">
+    <input id="pwNew" type="password" placeholder="新密码 (至少 6 位)" autocomplete="new-password">
+    <div class="dlg-actions">
+      <button class="btn" value="cancel">取消</button>
+      <button class="btn primary" id="btnDoPassword" value="ok">确定</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 通用输入 -->
+<dialog id="dlgPrompt">
+  <form method="dialog" class="dlg-form">
+    <h3 id="promptTitle"></h3>
+    <input id="promptInput" autocomplete="off">
+    <div class="dlg-actions">
+      <button class="btn" value="cancel">取消</button>
+      <button class="btn primary" value="ok" id="promptOk">确定</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 权限设置 -->
+<dialog id="dlgPerm">
+  <form method="dialog" class="dlg-form">
+    <h3>访问权限 — <span id="permName"></span></h3>
+    <label class="radio"><input type="radio" name="perm" value="">继承父文件夹 (<span id="permInherit"></span>)</label>
+    <label class="radio"><input type="radio" name="perm" value="public">公开 — 任何人可查看下载</label>
+    <label class="radio"><input type="radio" name="perm" value="login">需登录 — 登录用户才能下载</label>
+    <label class="radio"><input type="radio" name="perm" value="private">私有 — 仅自己和管理员可见</label>
+    <label class="field">每日下载次数上限 (0 = 不限制)
+      <input id="permLimit" type="number" min="0" value="0">
+    </label>
+    <div class="dlg-actions">
+      <button class="btn" value="cancel">取消</button>
+      <button class="btn primary" value="ok" id="permOk">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 创建分享 -->
+<dialog id="dlgShare">
+  <form method="dialog" class="dlg-form">
+    <h3>分享 — <span id="shareName"></span></h3>
+    <label class="field">提取码 (留空则无需提取码)
+      <input id="shareCode" placeholder="例如 1234" autocomplete="off">
+    </label>
+    <label class="field">有效期
+      <select id="shareExpire">
+        <option value="0">永久有效</option>
+        <option value="1">1 小时</option>
+        <option value="24">1 天</option>
+        <option value="168">7 天</option>
+        <option value="720">30 天</option>
+      </select>
+    </label>
+    <label class="field">下载次数上限 (0 = 不限制)
+      <input id="shareMax" type="number" min="0" value="0">
+    </label>
+    <div class="dlg-actions">
+      <button class="btn" value="cancel">取消</button>
+      <button class="btn primary" value="ok" id="shareOk">创建分享</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 分享结果 -->
+<dialog id="dlgShareResult">
+  <div class="dlg-form">
+    <h3>✅ 分享创建成功</h3>
+    <label class="field">分享链接<input id="shareUrl" readonly></label>
+    <div id="shareCodeRow" class="field" hidden>提取码: <b id="shareCodeShow"></b></div>
+    <div class="dlg-actions">
+      <button class="btn primary" id="btnCopyShare">复制链接</button>
+      <button class="btn" onclick="dlgShareResult.close()">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 移动: 选择目标文件夹 -->
+<dialog id="dlgMove">
+  <div class="dlg-form">
+    <h3>移动到…</h3>
+    <div class="breadcrumb" id="moveBreadcrumb"></div>
+    <div class="movelist" id="moveList"></div>
+    <div class="dlg-actions">
+      <button class="btn" onclick="dlgMove.close()">取消</button>
+      <button class="btn primary" id="btnDoMove">移动到此处</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 添加用户 -->
+<dialog id="dlgUser">
+  <form method="dialog" class="dlg-form">
+    <h3>添加用户</h3>
+    <input id="newUserName" placeholder="用户名" autocomplete="off">
+    <input id="newUserPass" type="password" placeholder="密码 (至少 6 位)" autocomplete="new-password">
+    <label class="radio"><input type="checkbox" id="newUserAdmin">设为管理员</label>
+    <div class="dlg-actions">
+      <button class="btn" value="cancel">取消</button>
+      <button class="btn primary" value="ok" id="userOk">创建</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 预览 -->
+<div class="preview-overlay" id="previewOverlay" hidden>
+  <div class="preview-top">
+    <span id="previewTitle"></span>
+    <span class="spacer"></span>
+    <a class="btn" id="previewDownload" href="#">下载</a>
+    <button class="btn" id="previewClose">✕ 关闭</button>
+  </div>
+  <div class="preview-body" id="previewBody"></div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
