@@ -75,34 +75,39 @@ push 到 main → Actions 构建镜像(带缓存) → 推送 GHCR(latest + commi
             → SSH 到服务器 docker compose pull && up -d → 健康检查
 ```
 
+### 服务器架构
+
+域名、HTTPS、证书续期由服务器级通用反代体系 **nginx-proxy + acme-companion**
+(部署在 `/opt/nginx-proxy`, 整台服务器共用) 自动处理:
+
+```
+浏览器 → nginx-proxy(80/443, HTTP 强制 301 HTTPS, 证书自动签发续期)
+       → fileshare:8080 (proxy 网络内部, 不对公网暴露)
+```
+
+fileshare 只需在 compose 里声明三个环境变量 (`VIRTUAL_HOST` / `VIRTUAL_PORT` /
+`LETSENCRYPT_HOST`) 并接入外部网络 `proxy`, 反代与证书全自动完成, 无需手写 nginx 配置。
+
 ### 服务器一次性准备
 
 ```bash
-# 1. 装 docker (含 compose 插件)
-curl -fsSL https://get.docker.com | sh
+# 1. 把仓库 deploy/ 目录拷到服务器 (本机执行)
+ssh root@服务器IP "mkdir -p /opt/fileshare"
+scp -r deploy/* root@服务器IP:/opt/fileshare/
 
-# 2. 把仓库 deploy/ 目录整个拷到服务器 /opt/fileshare/
-#    (本机执行: scp -r deploy/* root@服务器IP:/opt/fileshare/)
+# 2. 服务器上: 准备密钥文件 (管理员初始密码建议随机生成)
 cd /opt/fileshare
 cp fileshare.env.example fileshare.env
-vim fileshare.env        # 填管理员密码/OSS密钥
+sed -i "s/^FS_ADMIN_PASSWORD=$/FS_ADMIN_PASSWORD=$(openssl rand -base64 24 | tr -dc 'a-zA-Z0-9' | head -c 20)/" fileshare.env
 chmod 600 fileshare.env
 
-# 3. 若镜像保持私有: 用带 read:packages 权限的 PAT 登录一次
-#    (或首次推送后在 GitHub Packages 页面把镜像设为 public, 跳过这步)
-echo <PAT> | docker login ghcr.io -u <你的用户名> --password-stdin
+# 3. 大文件上传的 per-vhost nginx 配置 (nginx-proxy 按域名同名文件加载)
+cp vhost.d/file.wqnmd.net /var/lib/docker/volumes/nginx-proxy_vhost/_data/
 
-# 4. DNS 解析 A 记录指向服务器, 安全组放行 80/443, 然后签发证书并启动:
-sh init-ssl.sh
+# 4. DNS A 记录指向服务器、安全组放行 80/443 后, 启动:
+docker compose up -d
+# acme-companion 会在容器启动后自动完成证书签发, 约半分钟后 https 即可访问
 ```
-
-之后的架构: nginx(80/443, 强制跳转 HTTPS) → fileshare:8080(仅内网), certbot 容器每 12 小时
-检查续期(临近 30 天到期自动续), nginx 每 6 小时平滑 reload 加载新证书, 全程无人值守。
-
-**已有 nginx 容器占着 80/443 的情况**: 不要用本 compose 里的 nginx 服务, 改为——
-把 [deploy/nginx/conf.d/file.wqnmd.net.conf](deploy/nginx/conf.d/file.wqnmd.net.conf) 放进现有
-nginx 的 conf.d; 给它挂载 `certbot/conf:/etc/letsencrypt` 和 `certbot/www:/var/www/certbot`
-两个卷; 再用 `docker network connect` 把现有 nginx 接入 fileshare 所在网络即可。
 
 ### GitHub 仓库 Secrets（Settings → Secrets and variables → Actions）
 

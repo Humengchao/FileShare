@@ -42,7 +42,9 @@ func (s *Server) Run() error {
 
 	staticFS, _ := fs.Sub(s.web, "web")
 	r.StaticFS("/static", http.FS(staticFS))
-	r.GET("/", func(c *gin.Context) { s.serveHTML(c, "index.html") })
+	index := func(c *gin.Context) { s.serveHTML(c, "index.html") }
+	r.GET("/", index)
+	r.HEAD("/", index) // 拨测/爬虫常用 HEAD, body 由 net/http 自动丢弃
 	r.GET("/s/:token", func(c *gin.Context) { s.serveHTML(c, "share.html") })
 
 	api := r.Group("/api", s.authMiddleware())
