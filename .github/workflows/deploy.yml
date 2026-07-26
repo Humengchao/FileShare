@@ -7,6 +7,8 @@ on:
     paths-ignore:
       - "**.md"
       - "deploy/**"
+  # 支持在 Actions 页面手动触发部署
+  workflow_dispatch:
 
 # 同一时间只保留最新一次部署, 旧的排队任务自动取消
 concurrency:
