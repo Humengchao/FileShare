@@ -17,7 +17,7 @@ listen: ":8080"
 data_dir: "./data"          # SQLite 数据库和本地文件存放目录
 default_access: "public"    # 根目录默认权限: public(公开) / login(登录可下载) / private(仅管理员)
 default_storage: "local"    # 新上传文件默认存储位置: local / oss
-max_storage_gb: 50          # 全站占用磁盘空间上限(GB), 0 表示不限制
+max_storage_gb: 50          # 本地磁盘容量上限(GB), 0 表示不限制; 管理页可动态覆盖
 max_upload_mb: 4096         # 单文件上传大小上限(MB), 0 表示不限制
 
 # 阿里云对象存储(OSS)

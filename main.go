@@ -95,7 +95,11 @@ func main() {
 		log.Printf("阿里云 OSS 已启用: %s/%s", cfg.OSS.Bucket, cfg.OSS.Prefix)
 	}
 
-	if err := server.New(cfg, gdb, backends, webFS).Run(); err != nil {
+	srv, err := server.New(cfg, gdb, backends, webFS)
+	if err != nil {
+		log.Fatalf("加载存储设置失败: %v", err)
+	}
+	if err := srv.Run(); err != nil {
 		log.Fatalf("启动服务失败: %v", err)
 	}
 }

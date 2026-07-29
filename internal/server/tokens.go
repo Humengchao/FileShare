@@ -112,9 +112,9 @@ func (s *Server) handlePut(c *gin.Context) {
 
 	storageType := c.Query("storage")
 	if storageType == "" {
-		storageType = s.cfg.DefaultStorage
+		storageType = s.defaultStorage()
 	}
-	backend, ok := s.backends[storageType]
+	backend, ok := s.backend(storageType)
 	if !ok {
 		errJSON(c, 400, "存储后端不可用: "+storageType)
 		return
@@ -129,11 +129,6 @@ func (s *Server) handlePut(c *gin.Context) {
 		errJSON(c, 413, "文件超过单文件大小上限")
 		return
 	}
-	if maxSt := s.cfg.MaxStorageBytes(); maxSt > 0 && s.usedBytes()+size > maxSt {
-		errJSON(c, 507, "存储空间已满")
-		return
-	}
-
 	// 逐级找/建目录
 	var parentID *uint
 	for _, seg := range dirSegs {
@@ -155,6 +150,27 @@ func (s *Server) handlePut(c *gin.Context) {
 		parentID = &dir.ID
 	}
 
+	// 同名文件且可写 → 覆盖(换 blob); 否则新建(自动改名)。
+	// 覆盖本地文件时只计算体积增量，避免配额已满时无法原大小更新。
+	var existing models.Node
+	q := s.db.Where("deleted = ? AND is_dir = ? AND name = ?", false, false, fileName)
+	if parentID == nil {
+		q = q.Where("parent_id IS NULL")
+	} else {
+		q = q.Where("parent_id = ?", *parentID)
+	}
+	replace := q.First(&existing).Error == nil && s.canWrite(u, &existing)
+	additional := size
+	if storageType != "local" {
+		additional = 0
+	} else if replace && existing.StorageType == "local" {
+		additional = size - existing.Size
+	}
+	if s.localCapacityExceeded(storageType, additional) {
+		errJSON(c, 507, "本地磁盘空间已满")
+		return
+	}
+
 	key := randToken(16)
 	if err := backend.Put(key, c.Request.Body, size); err != nil {
 		errJSON(c, 500, "保存失败: "+err.Error())
@@ -165,21 +181,13 @@ func (s *Server) handlePut(c *gin.Context) {
 		mimeType = "application/octet-stream"
 	}
 
-	// 同名文件且可写 → 覆盖(换 blob); 否则新建(自动改名)
-	var existing models.Node
-	q := s.db.Where("deleted = ? AND is_dir = ? AND name = ?", false, false, fileName)
-	if parentID == nil {
-		q = q.Where("parent_id IS NULL")
-	} else {
-		q = q.Where("parent_id = ?", *parentID)
-	}
-	if err := q.First(&existing).Error; err == nil && s.canWrite(u, &existing) {
+	if replace {
 		oldBackend, oldKey := existing.StorageType, existing.StorageKey
 		s.db.Model(&existing).Updates(map[string]any{
 			"storage_key": key, "storage_type": storageType,
 			"size": size, "mime_type": mimeType,
 		})
-		if b, ok := s.backends[oldBackend]; ok {
+		if b, ok := s.backend(oldBackend); ok {
 			b.Delete(oldKey)
 		}
 		s.removeThumb(existing.ID)

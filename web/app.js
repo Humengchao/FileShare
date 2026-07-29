@@ -265,12 +265,37 @@ $("btnDoPassword").addEventListener("click", async (e) => {
 $("sideNav").querySelectorAll(".side-item").forEach((it) => {
   it.addEventListener("click", () => { switchView(it.dataset.view); closeSidebar(); });
 });
+const sidebarMobile = matchMedia("(max-width: 760px)");
 $("btnMenu").addEventListener("click", () => {
-  $("sidebar").classList.toggle("open");
-  $("sidebarScrim").classList.toggle("show");
+  if (sidebarMobile.matches) {
+    const open = $("sidebar").classList.toggle("open");
+    $("sidebarScrim").classList.toggle("show", open);
+    $("btnMenu").setAttribute("aria-expanded", String(open));
+    return;
+  }
+  const collapsed = $("sidebar").classList.toggle("collapsed");
+  localStorage.setItem("fs_sidebar_collapsed", collapsed ? "1" : "0");
+  $("btnMenu").setAttribute("aria-expanded", String(!collapsed));
 });
 $("sidebarScrim").addEventListener("click", closeSidebar);
-function closeSidebar() { $("sidebar").classList.remove("open"); $("sidebarScrim").classList.remove("show"); }
+function closeSidebar() {
+  $("sidebar").classList.remove("open");
+  $("sidebarScrim").classList.remove("show");
+  if (sidebarMobile.matches) $("btnMenu").setAttribute("aria-expanded", "false");
+}
+function syncSidebarMode() {
+  closeSidebar();
+  if (sidebarMobile.matches) {
+    $("sidebar").classList.remove("collapsed");
+    $("btnMenu").setAttribute("aria-expanded", "false");
+  } else {
+    const collapsed = localStorage.getItem("fs_sidebar_collapsed") === "1";
+    $("sidebar").classList.toggle("collapsed", collapsed);
+    $("btnMenu").setAttribute("aria-expanded", String(!collapsed));
+  }
+}
+sidebarMobile.addEventListener("change", syncSidebarMode);
+syncSidebarMode();
 
 function switchView(view) {
   state.view = view;
@@ -1219,14 +1244,41 @@ async function loadSettings() {
   $("setAnnounce").value = d.announcement || "";
   $("setDefaultAccess").value = d.default_access || "";
   $("setTrashDays").value = d.trash_auto_days || 0;
+  $("setLocalMaxGB").value = d.local_max_gb ?? 0;
+  $("setDefaultStorage").value = d.default_storage || "local";
+  $("setOSSEnabled").checked = !!d.oss_enabled;
+  $("setOSSEndpoint").value = d.oss_endpoint || "";
+  $("setOSSBucket").value = d.oss_bucket || "";
+  $("setOSSKeyID").value = d.oss_access_key_id || "";
+  $("setOSSKeySecret").value = "";
+  $("setOSSKeySecret").placeholder = d.oss_secret_set ? "已保存（留空不修改）" : "请输入 AccessKey Secret";
+  $("setOSSPrefix").value = d.oss_prefix || "";
+  syncOSSSettingsForm();
 }
+function syncOSSSettingsForm() {
+  const enabled = $("setOSSEnabled").checked;
+  $("ossSettingsFields").classList.toggle("disabled", !enabled);
+  $("ossSettingsFields").querySelectorAll("input").forEach((el) => (el.disabled = !enabled));
+  $("setDefaultStorage").querySelector('option[value="oss"]').disabled = !enabled;
+  if (!enabled && $("setDefaultStorage").value === "oss") $("setDefaultStorage").value = "local";
+}
+$("setOSSEnabled").addEventListener("change", syncOSSSettingsForm);
 $("btnSaveSettings").addEventListener("click", async () => {
   try {
     await api("/admin/settings", { json: {
       site_name: $("setSiteName").value, announcement: $("setAnnounce").value,
       default_access: $("setDefaultAccess").value, trash_auto_days: Number($("setTrashDays").value) || 0,
+      local_max_gb: Number($("setLocalMaxGB").value) || 0,
+      default_storage: $("setDefaultStorage").value,
+      oss_enabled: $("setOSSEnabled").checked,
+      oss_endpoint: $("setOSSEndpoint").value,
+      oss_bucket: $("setOSSBucket").value,
+      oss_access_key_id: $("setOSSKeyID").value,
+      oss_access_key_secret: $("setOSSKeySecret").value,
+      oss_prefix: $("setOSSPrefix").value,
     }});
-    toast("设置已保存", "ok"); loadSite();
+    toast("设置已保存并生效", "ok");
+    await Promise.all([loadSite(), refreshMe(), loadSettings()]);
   } catch (err) { errToast(err.message); }
 });
 

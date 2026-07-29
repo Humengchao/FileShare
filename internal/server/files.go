@@ -239,9 +239,9 @@ func (s *Server) handleUpload(c *gin.Context) {
 
 	storageType := c.PostForm("storage")
 	if storageType == "" {
-		storageType = s.cfg.DefaultStorage
+		storageType = s.defaultStorage()
 	}
-	backend, ok := s.backends[storageType]
+	backend, ok := s.backend(storageType)
 	if !ok {
 		errJSON(c, 400, "存储后端不可用: "+storageType)
 		return
@@ -254,7 +254,6 @@ func (s *Server) handleUpload(c *gin.Context) {
 	}
 
 	maxUpload := s.cfg.MaxUploadBytes()
-	maxStorage := s.cfg.MaxStorageBytes()
 	cache := effCache{}
 	created := []nodeView{}
 	for _, fh := range files {
@@ -262,8 +261,8 @@ func (s *Server) handleUpload(c *gin.Context) {
 			errJSON(c, 413, fmt.Sprintf("文件 %s 超过单文件大小上限", fh.Filename))
 			return
 		}
-		if maxStorage > 0 && s.usedBytes()+fh.Size > maxStorage {
-			errJSON(c, 507, "存储空间已满, 无法继续上传")
+		if s.localCapacityExceeded(storageType, fh.Size) {
+			errJSON(c, 507, "本地磁盘空间已满, 无法继续上传")
 			return
 		}
 		src, err := fh.Open()
@@ -341,7 +340,7 @@ func (s *Server) handleDownload(c *gin.Context) {
 
 // serveNode 把文件送达浏览器: 本地文件直接发送(支持 Range), OSS 302 到签名地址。
 func (s *Server) serveNode(c *gin.Context, n *models.Node, inline bool) {
-	backend, ok := s.backends[n.StorageType]
+	backend, ok := s.backend(n.StorageType)
 	if !ok {
 		errJSON(c, 500, "该文件的存储后端未启用: "+n.StorageType)
 		return
@@ -518,7 +517,7 @@ func (s *Server) handleCopy(c *gin.Context) {
 		targetID = &t.ID
 	}
 	// 预计算体积做容量检查
-	var totalSize int64
+	var localSize int64
 	for _, id := range req.IDs {
 		n, err := s.getNode(id)
 		if err != nil {
@@ -534,12 +533,12 @@ func (s *Server) handleCopy(c *gin.Context) {
 		}
 		ids := s.subtreeIDs(n.ID)
 		var sz int64
-		s.db.Model(&models.Node{}).Where("id IN ? AND is_dir = ?", ids, false).
+		s.db.Model(&models.Node{}).Where("id IN ? AND is_dir = ? AND storage_type = ?", ids, false, "local").
 			Select("COALESCE(SUM(size),0)").Scan(&sz)
-		totalSize += sz
+		localSize += sz
 	}
-	if maxSt := s.cfg.MaxStorageBytes(); maxSt > 0 && s.usedBytes()+totalSize > maxSt {
-		errJSON(c, 507, "存储空间不足, 无法复制")
+	if s.localCapacityExceeded("local", localSize) {
+		errJSON(c, 507, "本地磁盘空间不足, 无法复制")
 		return
 	}
 
@@ -554,7 +553,7 @@ func (s *Server) handleCopy(c *gin.Context) {
 			Access: src.Access, DailyLimit: src.DailyLimit,
 		}
 		if !src.IsDir {
-			backend, ok := s.backends[src.StorageType]
+			backend, ok := s.backend(src.StorageType)
 			if !ok {
 				return fmt.Errorf("存储后端未启用")
 			}
@@ -726,7 +725,7 @@ func (s *Server) purgeSubtree(root *models.Node) {
 	var files []models.Node
 	s.db.Where("id IN ? AND is_dir = ?", ids, false).Find(&files)
 	for _, f := range files {
-		if backend, ok := s.backends[f.StorageType]; ok {
+		if backend, ok := s.backend(f.StorageType); ok {
 			backend.Delete(f.StorageKey)
 		}
 		s.removeThumb(f.ID)

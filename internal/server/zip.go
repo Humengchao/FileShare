@@ -39,7 +39,7 @@ func (s *Server) writeZip(c *gin.Context, root *models.Node, allow func(*models.
 				skipped = append(skipped, path)
 				continue
 			}
-			backend, ok := s.backends[ch.StorageType]
+			backend, ok := s.backend(ch.StorageType)
 			if !ok {
 				skipped = append(skipped, path)
 				continue

@@ -22,7 +22,7 @@ type Config struct {
 	DBURL          string    `yaml:"db_url"`          // 留空=SQLite; postgres://user:pass@host:port/dbname 用 PG
 	DefaultAccess  string    `yaml:"default_access"`  // 根目录默认权限: public / login / private
 	DefaultStorage string    `yaml:"default_storage"` // 新上传文件默认存储: local / oss
-	MaxStorageGB   float64   `yaml:"max_storage_gb"`  // 全站容量上限, 0=不限
+	MaxStorageGB   float64   `yaml:"max_storage_gb"`  // 本地磁盘容量上限, 0=不限
 	MaxUploadMB    float64   `yaml:"max_upload_mb"`   // 单文件上传上限, 0=不限
 	OSS            OSSConfig `yaml:"oss"`
 }
@@ -34,7 +34,7 @@ data_dir: "./data"          # 本地文件/缩略图/分片临时目录; 未配 
                             # (库不存在会自动创建; 推荐通过环境变量 FS_DB_URL 传入以免密码落盘)
 default_access: "public"    # 根目录默认权限: public(公开) / login(登录可下载) / private(仅管理员)
 default_storage: "local"    # 新上传文件默认存储位置: local / oss
-max_storage_gb: 50          # 全站占用磁盘空间上限(GB), 0 表示不限制
+max_storage_gb: 50          # 本地磁盘容量上限(GB), 0 表示不限制; 管理页可动态覆盖
 max_upload_mb: 4096         # 单文件上传大小上限(MB), 0 表示不限制
 
 # 阿里云对象存储(OSS), enabled 设为 true 并填好凭证后即可使用

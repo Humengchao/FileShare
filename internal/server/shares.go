@@ -159,20 +159,21 @@ func (s *Server) handleShareUpload(c *gin.Context) {
 		errJSON(c, 400, "一次最多上传 50 个文件")
 		return
 	}
-	backend, storageType := s.backends["local"], "local"
-	if b, ok := s.backends[s.cfg.DefaultStorage]; ok {
-		backend, storageType = b, s.cfg.DefaultStorage
+	backend, _ := s.backend("local")
+	storageType := "local"
+	defaultStorage := s.defaultStorage()
+	if b, ok := s.backend(defaultStorage); ok {
+		backend, storageType = b, defaultStorage
 	}
 	maxUpload := s.cfg.MaxUploadBytes()
-	maxStorage := s.cfg.MaxStorageBytes()
 	names := []string{}
 	for _, fh := range files {
 		if maxUpload > 0 && fh.Size > maxUpload {
 			errJSON(c, 413, "文件超过单文件大小上限")
 			return
 		}
-		if maxStorage > 0 && s.usedBytes()+fh.Size > maxStorage {
-			errJSON(c, 507, "存储空间已满")
+		if s.localCapacityExceeded(storageType, fh.Size) {
+			errJSON(c, 507, "本地磁盘空间已满")
 			return
 		}
 		src, err := fh.Open()

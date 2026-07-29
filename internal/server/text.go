@@ -48,7 +48,7 @@ func (s *Server) handleTextGet(c *gin.Context) {
 		errJSON(c, 415, "该文件不支持文本读取")
 		return
 	}
-	backend, ok := s.backends[n.StorageType]
+	backend, ok := s.backend(n.StorageType)
 	if !ok {
 		errJSON(c, 500, "存储后端未启用")
 		return
@@ -90,15 +90,15 @@ func (s *Server) handleTextSave(c *gin.Context) {
 		errJSON(c, 415, "该文件不支持在线编辑")
 		return
 	}
-	backend, ok := s.backends[n.StorageType]
+	backend, ok := s.backend(n.StorageType)
 	if !ok {
 		errJSON(c, 500, "存储后端未启用")
 		return
 	}
 	data := []byte(req.Content)
 	// 容量检查: 只需覆盖增量
-	if maxSt := s.cfg.MaxStorageBytes(); maxSt > 0 && s.usedBytes()-n.Size+int64(len(data)) > maxSt {
-		errJSON(c, 507, "存储空间已满")
+	if s.localCapacityExceeded(n.StorageType, int64(len(data))-n.Size) {
+		errJSON(c, 507, "本地磁盘空间已满")
 		return
 	}
 	newKey := randToken(16)
@@ -144,10 +144,11 @@ func (s *Server) handleNewText(c *gin.Context) {
 	if mimeType == "" {
 		mimeType = "text/plain; charset=utf-8"
 	}
-	backend, ok := s.backends[s.cfg.DefaultStorage]
-	storageType := s.cfg.DefaultStorage
+	storageType := s.defaultStorage()
+	backend, ok := s.backend(storageType)
 	if !ok {
-		backend, storageType = s.backends["local"], "local"
+		backend, _ = s.backend("local")
+		storageType = "local"
 	}
 	key := randToken(16)
 	if err := backend.Put(key, bytes.NewReader(nil), 0); err != nil {

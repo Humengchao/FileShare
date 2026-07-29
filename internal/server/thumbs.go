@@ -62,7 +62,7 @@ func (s *Server) handleThumb(c *gin.Context) {
 const thumbMaxPixels = 40_000_000 // 4000万像素: 防"像素炸弹"(小体积高像素图解码耗尽内存)
 
 func (s *Server) generateThumb(n *models.Node, dst string) error {
-	backend, ok := s.backends[n.StorageType]
+	backend, ok := s.backend(n.StorageType)
 	if !ok {
 		return os.ErrNotExist
 	}

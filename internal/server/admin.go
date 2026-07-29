@@ -41,7 +41,7 @@ func (s *Server) handleStats(c *gin.Context) {
 		"user_count":      userCount,
 		"share_count":     shareCount,
 		"used_bytes":      s.usedBytes(),
-		"max_bytes":       s.cfg.MaxStorageBytes(),
+		"max_bytes":       s.maxLocalStorageBytes(),
 		"local_bytes":     localBytes,
 		"oss_bytes":       ossBytes,
 		"total_downloads": totalDownloads,

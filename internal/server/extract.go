@@ -51,7 +51,7 @@ func (s *Server) handleExtract(c *gin.Context) {
 		errJSON(c, 415, "目前只支持解压 .zip 文件")
 		return
 	}
-	backend, ok := s.backends[n.StorageType]
+	backend, ok := s.backend(n.StorageType)
 	if !ok {
 		errJSON(c, 500, "存储后端未启用")
 		return
@@ -92,8 +92,8 @@ func (s *Server) handleExtract(c *gin.Context) {
 		errJSON(c, 400, "解压后体积过大")
 		return
 	}
-	if maxSt := s.cfg.MaxStorageBytes(); maxSt > 0 && s.usedBytes()+total > maxSt {
-		errJSON(c, 507, "存储空间不足, 无法解压")
+	if s.localCapacityExceeded(n.StorageType, total) {
+		errJSON(c, 507, "本地磁盘空间不足, 无法解压")
 		return
 	}
 

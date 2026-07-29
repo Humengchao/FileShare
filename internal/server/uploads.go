@@ -50,9 +50,9 @@ func (s *Server) handleUploadInit(c *gin.Context) {
 		parentID = &p.ID
 	}
 	if req.Storage == "" {
-		req.Storage = s.cfg.DefaultStorage
+		req.Storage = s.defaultStorage()
 	}
-	if _, ok := s.backends[req.Storage]; !ok {
+	if _, ok := s.backend(req.Storage); !ok {
 		errJSON(c, 400, "存储后端不可用: "+req.Storage)
 		return
 	}
@@ -60,8 +60,8 @@ func (s *Server) handleUploadInit(c *gin.Context) {
 		errJSON(c, 413, "文件超过单文件大小上限")
 		return
 	}
-	if maxSt := s.cfg.MaxStorageBytes(); maxSt > 0 && s.usedBytes()+req.Size > maxSt {
-		errJSON(c, 507, "存储空间已满, 无法继续上传")
+	if s.localCapacityExceeded(req.Storage, req.Size) {
+		errJSON(c, 507, "本地磁盘空间已满, 无法继续上传")
 		return
 	}
 	chunks := int((req.Size + chunkDefaultSize - 1) / chunkDefaultSize)
@@ -185,12 +185,12 @@ func (s *Server) handleUploadFinish(c *gin.Context) {
 		return
 	}
 	// 再查一次容量(其他上传可能已占用空间)
-	if maxSt := s.cfg.MaxStorageBytes(); maxSt > 0 && s.usedBytes()+sess.Size > maxSt {
-		errJSON(c, 507, "存储空间已满")
+	if s.localCapacityExceeded(sess.Storage, sess.Size) {
+		errJSON(c, 507, "本地磁盘空间已满")
 		return
 	}
-	backend := s.backends[sess.Storage]
-	if backend == nil {
+	backend, ok := s.backend(sess.Storage)
+	if !ok {
 		errJSON(c, 400, "存储后端不可用")
 		return
 	}

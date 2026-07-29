@@ -26,16 +26,20 @@ type Server struct {
 	loginMu    sync.Mutex
 	loginFails map[string][]time.Time
 
-	settings settingsCache
+	settings   settingsCache
+	backendsMu sync.RWMutex
 }
 
-func New(cfg *config.Config, db *gorm.DB, backends map[string]storage.Backend, web fs.FS) *Server {
+func New(cfg *config.Config, db *gorm.DB, backends map[string]storage.Backend, web fs.FS) (*Server, error) {
 	s := &Server{
 		cfg: cfg, db: db, backends: backends, web: web,
 		loginFails: map[string][]time.Time{},
 	}
 	s.loadSettings()
-	return s
+	if err := s.applyStoredStorageSettings(); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *Server) Run() error {
@@ -268,12 +272,45 @@ func (s *Server) canWriteInto(u *models.User, parent *models.Node) bool {
 	return s.canWrite(u, parent)
 }
 
+func (s *Server) backend(name string) (storage.Backend, bool) {
+	s.backendsMu.RLock()
+	defer s.backendsMu.RUnlock()
+	b, ok := s.backends[name]
+	return b, ok
+}
+
+func (s *Server) setBackend(name string, backend storage.Backend) {
+	s.backendsMu.Lock()
+	defer s.backendsMu.Unlock()
+	if backend == nil {
+		delete(s.backends, name)
+		return
+	}
+	s.backends[name] = backend
+}
+
 // usedBytes 统计所有文件(含回收站, 因为仍占空间)的总大小。
 func (s *Server) usedBytes() int64 {
 	var total int64
 	s.db.Model(&models.Node{}).Where("is_dir = ?", false).
 		Select("COALESCE(SUM(size),0)").Scan(&total)
 	return total
+}
+
+// localUsedBytes 只统计本地磁盘文件；OSS 对象不占用本地存储配额。
+func (s *Server) localUsedBytes() int64 {
+	var total int64
+	s.db.Model(&models.Node{}).Where("is_dir = ? AND storage_type = ?", false, "local").
+		Select("COALESCE(SUM(size),0)").Scan(&total)
+	return total
+}
+
+func (s *Server) localCapacityExceeded(storageType string, additional int64) bool {
+	if storageType != "local" || additional <= 0 {
+		return false
+	}
+	max := s.maxLocalStorageBytes()
+	return max > 0 && s.localUsedBytes()+additional > max
 }
 
 // isDescendant 判断 node 是否在 ancestor 的子树内(含自身)。

@@ -127,10 +127,10 @@ func (s *Server) handleMe(c *gin.Context) {
 	u := currentUser(c)
 	resp := gin.H{
 		"user":           u,
-		"used_bytes":     s.usedBytes(),
-		"max_bytes":      s.cfg.MaxStorageBytes(),
+		"used_bytes":     s.localUsedBytes(),
+		"max_bytes":      s.maxLocalStorageBytes(),
 		"max_upload":     s.cfg.MaxUploadBytes(),
-		"oss_enabled":    s.cfg.OSS.Enabled,
+		"oss_enabled":    s.ossEnabled(),
 		"default_access": s.defaultAccess(),
 	}
 	c.JSON(200, resp)
