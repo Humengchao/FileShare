@@ -29,17 +29,80 @@ func (s *Server) handleStats(c *gin.Context) {
 	s.db.Model(&models.Node{}).Where("is_dir = ? AND storage_type = ?", false, "oss").
 		Select("COALESCE(SUM(size),0)").Scan(&ossBytes)
 
+	var userCount int64
+	s.db.Model(&models.User{}).Count(&userCount)
+	var shareCount int64
+	s.db.Model(&models.Share{}).Count(&shareCount)
+
 	c.JSON(200, gin.H{
 		"file_count":      fileCount,
 		"dir_count":       dirCount,
 		"trash_count":     trashCount,
+		"user_count":      userCount,
+		"share_count":     shareCount,
 		"used_bytes":      s.usedBytes(),
 		"max_bytes":       s.cfg.MaxStorageBytes(),
 		"local_bytes":     localBytes,
 		"oss_bytes":       ossBytes,
 		"total_downloads": totalDownloads,
 		"top_downloads":   top,
+		"type_dist":       s.typeDistribution(),
 	})
+}
+
+// typeDistribution 按大类统计文件数量与体积, 供仪表盘饼图/条形图使用。
+func (s *Server) typeDistribution() []gin.H {
+	buckets := []struct {
+		key   string
+		label string
+	}{
+		{"image", "图片"}, {"video", "视频"}, {"audio", "音频"},
+		{"pdf", "PDF"}, {"archive", "压缩包"}, {"text", "文档/代码"}, {"other", "其他"},
+	}
+	counts := map[string]int64{}
+	sizes := map[string]int64{}
+	var files []models.Node
+	s.db.Select("mime_type", "name", "size").
+		Where("is_dir = ? AND deleted = ?", false, false).Find(&files)
+	for _, f := range files {
+		k := categoryOf(f.MimeType, f.Name)
+		counts[k]++
+		sizes[k] += f.Size
+	}
+	out := []gin.H{}
+	for _, b := range buckets {
+		if counts[b.key] == 0 {
+			continue
+		}
+		out = append(out, gin.H{"key": b.key, "label": b.label,
+			"count": counts[b.key], "bytes": sizes[b.key]})
+	}
+	return out
+}
+
+// categoryOf 与前端 iconKind 保持一致的大类归类。
+func categoryOf(mimeType, name string) string {
+	m := strings.ToLower(mimeType)
+	n := strings.ToLower(name)
+	switch {
+	case strings.HasPrefix(m, "image/"):
+		return "image"
+	case strings.HasPrefix(m, "video/"):
+		return "video"
+	case strings.HasPrefix(m, "audio/"):
+		return "audio"
+	case strings.Contains(m, "pdf"):
+		return "pdf"
+	case strings.Contains(m, "zip"), strings.Contains(m, "rar"), strings.Contains(m, "7z"),
+		strings.Contains(m, "tar"), strings.Contains(m, "gzip"),
+		strings.HasSuffix(n, ".zip"), strings.HasSuffix(n, ".rar"), strings.HasSuffix(n, ".7z"),
+		strings.HasSuffix(n, ".tar"), strings.HasSuffix(n, ".gz"):
+		return "archive"
+	case strings.HasPrefix(m, "text/"), strings.Contains(m, "json"), strings.Contains(m, "xml"):
+		return "text"
+	default:
+		return "other"
+	}
 }
 
 func (s *Server) handleUserList(c *gin.Context) {

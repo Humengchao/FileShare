@@ -14,13 +14,17 @@ document.documentElement.dataset.theme =
 </head>
 <body>
 <header class="topbar">
+  <button class="iconbtn menu-toggle" id="btnMenu" title="菜单">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+  </button>
   <div class="logo" onclick="goHome()">
     <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
-    FileShare
+    <span id="siteName">FileShare</span>
   </div>
   <div class="searchbox">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
     <input id="searchInput" type="search" placeholder="搜索文件…" autocomplete="off">
+    <kbd class="search-kbd">/</kbd>
   </div>
   <div class="topbar-right">
     <div class="usage" id="usageBox" title="全站存储用量">
@@ -28,110 +32,262 @@ document.documentElement.dataset.theme =
       <span class="usage-text" id="usageText"></span>
     </div>
     <button class="iconbtn" id="btnTheme" title="切换深色/浅色模式"></button>
-    <div id="userArea" style="display:flex;align-items:center;gap:8px"></div>
+    <div id="userArea" class="user-area"></div>
   </div>
 </header>
 
-<nav class="tabs" id="tabs">
-  <button class="tab active" data-view="files">文件</button>
-  <button class="tab" data-view="shares" id="tabShares" hidden>我的分享</button>
-  <button class="tab" data-view="trash" id="tabTrash" hidden>回收站</button>
-  <button class="tab" data-view="admin" id="tabAdmin" hidden>管理</button>
-</nav>
-
-<main id="main">
-  <!-- 文件视图 -->
-  <section id="viewFiles">
-    <div class="toolbar">
-      <button class="btn primary" id="btnUpload" hidden></button>
-      <button class="btn" id="btnUploadDir" hidden></button>
-      <button class="btn" id="btnMkdir" hidden></button>
-      <input type="file" id="fileInput" multiple hidden>
-      <input type="file" id="dirInput" webkitdirectory hidden>
-      <select id="storageSelect" class="btn" hidden>
-        <option value="local">存到本地磁盘</option>
-        <option value="oss">存到阿里云 OSS</option>
-      </select>
-      <span class="spacer"></span>
-      <span id="batchOps" hidden>
-        <button class="btn" id="btnBatchMove">移动到…</button>
-        <button class="btn danger" id="btnBatchDelete">删除</button>
-      </span>
-    </div>
-    <div class="breadcrumb" id="breadcrumb"></div>
-    <div class="dropzone" id="dropzone">
-      <table class="filelist">
-        <thead><tr>
-          <th class="col-check"><input type="checkbox" id="checkAll"></th>
-          <th class="sortable" data-sort="name">名称<span class="arrow"></span></th>
-          <th class="col-size sortable" data-sort="size">大小<span class="arrow"></span></th>
-          <th class="col-access">权限</th>
-          <th class="col-dl">下载</th>
-          <th class="col-time sortable" data-sort="time">时间<span class="arrow"></span></th>
-          <th class="col-ops"></th>
-        </tr></thead>
-        <tbody id="fileBody"></tbody>
-      </table>
-      <div class="empty" id="emptyHint" hidden>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        <p>这里还没有文件</p>
+<div class="layout">
+  <!-- 侧栏导航 -->
+  <aside class="sidebar" id="sidebar">
+    <nav class="side-nav" id="sideNav">
+      <button class="side-item active" data-view="files">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        全部文件
+      </button>
+      <button class="side-item" data-view="favorites" data-login>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+        收藏
+      </button>
+      <button class="side-item" data-view="recents" data-login>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+        最近
+      </button>
+      <button class="side-item" data-view="shares" data-login>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
+        我的分享
+      </button>
+      <button class="side-item" data-view="tokens" data-login>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        API 令牌
+      </button>
+      <button class="side-item" data-view="trash" data-login>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
+        回收站
+      </button>
+      <button class="side-item" data-view="admin" data-admin>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6v6l4 2"/><circle cx="19" cy="5" r="2"/></svg>
+        管理后台
+      </button>
+    </nav>
+    <div class="side-foot">
+      <div class="side-usage">
+        <div class="side-usage-head"><span>存储空间</span><span id="sideUsagePct"></span></div>
+        <div class="usage-bar"><div class="usage-fill" id="sideUsageFill"></div></div>
+        <div class="side-usage-text" id="sideUsageText"></div>
       </div>
-      <div class="drop-hint">松开鼠标上传到当前文件夹</div>
     </div>
-    <div class="statusbar" id="listStatus"></div>
-    <div id="uploadProgress"></div>
-  </section>
+  </aside>
+  <div class="sidebar-scrim" id="sidebarScrim"></div>
 
-  <!-- 分享列表 -->
-  <section id="viewShares" hidden>
-    <table class="filelist">
-      <thead><tr><th>文件</th><th>链接</th><th>提取码</th><th>下载</th><th>有效期</th><th></th></tr></thead>
-      <tbody id="shareBody"></tbody>
-    </table>
-    <div class="empty" id="shareEmpty" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-      <p>还没有创建过分享</p>
-    </div>
-  </section>
+  <main id="main">
+    <!-- 公告 -->
+    <div class="announce" id="announce" hidden></div>
 
-  <!-- 回收站 -->
-  <section id="viewTrash" hidden>
-    <div class="toolbar">
-      <span class="hint">回收站中的文件仍占用存储空间，彻底删除后才会释放</span>
-      <span class="spacer"></span>
-      <button class="btn danger" id="btnPurgeAll">清空回收站</button>
-    </div>
-    <table class="filelist">
-      <thead><tr><th>名称</th><th class="col-size">大小</th><th class="col-time">删除时间</th><th class="col-ops"></th></tr></thead>
-      <tbody id="trashBody"></tbody>
-    </table>
-    <div class="empty" id="trashEmpty" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
-      <p>回收站是空的</p>
-    </div>
-  </section>
+    <!-- 文件视图 -->
+    <section id="viewFiles">
+      <div class="toolbar">
+        <button class="btn primary" id="btnUpload" hidden></button>
+        <button class="btn" id="btnUploadDir" hidden></button>
+        <button class="btn" id="btnMkdir" hidden></button>
+        <button class="btn" id="btnNewText" hidden></button>
+        <input type="file" id="fileInput" multiple hidden>
+        <input type="file" id="dirInput" webkitdirectory hidden>
+        <select id="storageSelect" class="btn select" hidden>
+          <option value="local">存到本地磁盘</option>
+          <option value="oss">存到阿里云 OSS</option>
+        </select>
+        <span class="spacer"></span>
+        <span id="batchOps" class="batch-ops" hidden>
+          <span class="batch-count" id="batchCount"></span>
+          <button class="btn mini" id="btnBatchDownload">下载</button>
+          <button class="btn mini" id="btnBatchCopy">复制到…</button>
+          <button class="btn mini" id="btnBatchMove">移动到…</button>
+          <button class="btn mini danger" id="btnBatchDelete">删除</button>
+        </span>
+        <div class="view-toggle" id="viewToggle">
+          <button class="vt-btn active" data-mode="grid" title="网格视图">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </button>
+          <button class="vt-btn" data-mode="list" title="列表视图">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          </button>
+        </div>
+        <select id="sortSelect" class="btn select" title="排序">
+          <option value="name:1">名称 ↑</option>
+          <option value="name:-1">名称 ↓</option>
+          <option value="size:-1">大小 ↓</option>
+          <option value="size:1">大小 ↑</option>
+          <option value="time:-1">时间 ↓</option>
+          <option value="time:1">时间 ↑</option>
+        </select>
+      </div>
+      <div class="breadcrumb" id="breadcrumb"></div>
+      <div class="dropzone" id="dropzone">
+        <div id="fileArea"></div>
+        <div class="empty" id="emptyHint" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <p id="emptyText">这里还没有文件</p>
+          <p class="empty-sub" id="emptySub"></p>
+        </div>
+        <div class="drop-hint"><div class="drop-inner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>松开上传到当前文件夹</div></div>
+      </div>
+      <div class="statusbar" id="listStatus"></div>
+    </section>
 
-  <!-- 管理 -->
-  <section id="viewAdmin" hidden>
-    <h3>存储统计</h3>
-    <div class="stats" id="statsBox"></div>
-    <h3>下载排行</h3>
-    <table class="filelist"><tbody id="topBody"></tbody></table>
-    <h3>用户管理</h3>
-    <div class="toolbar">
-      <button class="btn primary" id="btnAddUser">＋ 添加用户</button>
-    </div>
-    <table class="filelist">
-      <thead><tr><th>用户名</th><th>角色</th><th>创建时间</th><th></th></tr></thead>
-      <tbody id="userBody"></tbody>
-    </table>
-  </section>
-</main>
+    <!-- 收藏 / 最近 (复用 fileArea 结构) -->
+    <section id="viewFavorites" hidden>
+      <h2 class="page-title">收藏</h2>
+      <div id="favArea"></div>
+      <div class="empty" id="favEmpty" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg><p>还没有收藏任何文件</p></div>
+    </section>
+
+    <section id="viewRecents" hidden>
+      <h2 class="page-title">最近访问</h2>
+      <div id="recentArea"></div>
+      <div class="empty" id="recentEmpty" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><p>还没有访问记录</p></div>
+    </section>
+
+    <!-- 分享列表 -->
+    <section id="viewShares" hidden>
+      <h2 class="page-title">我的分享</h2>
+      <div class="table-wrap">
+        <table class="filelist">
+          <thead><tr><th>文件</th><th>链接</th><th class="hide-sm">提取码</th><th class="hide-sm">下载</th><th class="hide-sm">有效期</th><th></th></tr></thead>
+          <tbody id="shareBody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="shareEmpty" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
+        <p>还没有创建过分享</p>
+      </div>
+    </section>
+
+    <!-- API 令牌 -->
+    <section id="viewTokens" hidden>
+      <h2 class="page-title">API 令牌</h2>
+      <p class="page-desc">令牌可用于脚本 / 命令行免登录上传下载。示例：</p>
+      <pre class="code-sample" id="tokenSample"># 上传文件到「备份」目录
+curl -H "Authorization: Bearer &lt;令牌&gt;" \
+     -T ./db.tar.gz "SITE/api/put?path=备份/db.tar.gz"</pre>
+      <div class="toolbar"><button class="btn primary" id="btnAddToken">＋ 新建令牌</button></div>
+      <div class="table-wrap">
+        <table class="filelist">
+          <thead><tr><th>名称</th><th class="hide-sm">最近使用</th><th class="hide-sm">创建时间</th><th></th></tr></thead>
+          <tbody id="tokenBody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="tokenEmpty" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg><p>还没有创建令牌</p></div>
+    </section>
+
+    <!-- 回收站 -->
+    <section id="viewTrash" hidden>
+      <h2 class="page-title">回收站</h2>
+      <div class="toolbar">
+        <span class="hint">回收站中的文件仍占用存储空间，彻底删除后才会释放</span>
+        <span class="spacer"></span>
+        <button class="btn danger" id="btnPurgeAll">清空回收站</button>
+      </div>
+      <div class="table-wrap">
+        <table class="filelist">
+          <thead><tr><th>名称</th><th class="col-size">大小</th><th class="col-time hide-sm">删除时间</th><th class="col-ops"></th></tr></thead>
+          <tbody id="trashBody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="trashEmpty" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
+        <p>回收站是空的</p>
+      </div>
+    </section>
+
+    <!-- 管理后台 -->
+    <section id="viewAdmin" hidden>
+      <h2 class="page-title">管理后台</h2>
+      <div class="admin-tabs" id="adminTabs">
+        <button class="atab active" data-atab="dash">仪表盘</button>
+        <button class="atab" data-atab="users">用户</button>
+        <button class="atab" data-atab="audit">审计日志</button>
+        <button class="atab" data-atab="settings">站点设置</button>
+      </div>
+
+      <div class="atab-panel" id="apanelDash">
+        <div class="stats" id="statsBox"></div>
+        <div class="chart-grid">
+          <div class="chart-card">
+            <div class="chart-title">近 14 天上传 / 下载</div>
+            <div id="trendChart" class="chart-holder"></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-title">文件类型分布</div>
+            <div id="typeChart" class="chart-holder"></div>
+          </div>
+        </div>
+        <h3>下载排行</h3>
+        <div class="table-wrap"><table class="filelist"><tbody id="topBody"></tbody></table></div>
+      </div>
+
+      <div class="atab-panel" id="apanelUsers" hidden>
+        <div class="toolbar"><button class="btn primary" id="btnAddUser">＋ 添加用户</button></div>
+        <div class="table-wrap">
+          <table class="filelist">
+            <thead><tr><th>用户名</th><th>角色</th><th class="hide-sm">创建时间</th><th></th></tr></thead>
+            <tbody id="userBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="atab-panel" id="apanelAudit" hidden>
+        <div class="toolbar">
+          <select id="auditFilter" class="btn select">
+            <option value="">全部动作</option>
+            <option value="login">登录</option>
+            <option value="login_fail">登录失败</option>
+            <option value="upload">上传</option>
+            <option value="download">下载</option>
+            <option value="delete">删除</option>
+            <option value="share">分享</option>
+            <option value="edit">在线编辑</option>
+            <option value="settings">设置</option>
+          </select>
+          <input id="auditSearch" class="btn audit-search" placeholder="搜索用户 / 详情…">
+        </div>
+        <div class="table-wrap">
+          <table class="filelist">
+            <thead><tr><th>时间</th><th>用户</th><th>动作</th><th class="hide-sm">详情</th><th class="hide-sm">IP</th></tr></thead>
+            <tbody id="auditBody"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="auditPager"></div>
+      </div>
+
+      <div class="atab-panel" id="apanelSettings" hidden>
+        <div class="settings-form">
+          <label class="field">站点名称<input id="setSiteName" maxlength="64"></label>
+          <label class="field">公告 (支持留空)<textarea id="setAnnounce" rows="3" maxlength="1024"></textarea></label>
+          <label class="field">根目录默认权限
+            <select id="setDefaultAccess" class="select">
+              <option value="">跟随配置文件</option>
+              <option value="public">公开</option>
+              <option value="login">需登录</option>
+              <option value="private">私有</option>
+            </select>
+          </label>
+          <label class="field">回收站自动清理 (天，0 = 不自动清理)
+            <input id="setTrashDays" type="number" min="0" value="0">
+          </label>
+          <div><button class="btn primary" id="btnSaveSettings">保存设置</button></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 右键菜单 -->
+<div class="context-menu" id="ctxMenu" hidden></div>
 
 <!-- 登录 -->
 <dialog id="dlgLogin">
   <form method="dialog" class="dlg-form" id="loginForm">
-    <h3><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>登录 FileShare</h3>
+    <h3><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>登录 <span id="loginSiteName">FileShare</span></h3>
     <input id="loginUser" placeholder="用户名" required autocomplete="username">
     <input id="loginPass" type="password" placeholder="密码" required autocomplete="current-password">
     <div class="dlg-actions">
@@ -174,7 +330,7 @@ document.documentElement.dataset.theme =
     <label class="radio"><input type="radio" name="perm" value="public">公开 — 任何人可查看下载</label>
     <label class="radio"><input type="radio" name="perm" value="login">需登录 — 登录用户才能下载</label>
     <label class="radio"><input type="radio" name="perm" value="private">私有 — 仅自己和管理员可见</label>
-    <label class="field">每日下载次数上限 (0 = 不限制)
+    <label class="field" id="permLimitField">每日下载次数上限 (0 = 不限制)
       <input id="permLimit" type="number" min="0" value="0">
     </label>
     <div class="dlg-actions">
@@ -189,10 +345,13 @@ document.documentElement.dataset.theme =
   <form method="dialog" class="dlg-form">
     <h3>分享 — <span id="shareName"></span></h3>
     <label class="field">提取码 (留空则无需提取码)
-      <input id="shareCode" placeholder="例如 1234" autocomplete="off">
+      <div class="input-row">
+        <input id="shareCode" placeholder="例如 1234" autocomplete="off">
+        <button type="button" class="btn mini" id="btnRandCode">随机</button>
+      </div>
     </label>
     <label class="field">有效期
-      <select id="shareExpire">
+      <select id="shareExpire" class="select">
         <option value="0">永久有效</option>
         <option value="1">1 小时</option>
         <option value="24">1 天</option>
@@ -203,6 +362,7 @@ document.documentElement.dataset.theme =
     <label class="field">下载次数上限 (0 = 不限制)
       <input id="shareMax" type="number" min="0" value="0">
     </label>
+    <label class="radio" id="shareUploadRow" hidden><input type="checkbox" id="shareAllowUpload">开启收集箱 — 允许访客往此文件夹上传文件</label>
     <div class="dlg-actions">
       <button class="btn" value="cancel">取消</button>
       <button class="btn primary" value="ok" id="shareOk">创建分享</button>
@@ -212,10 +372,11 @@ document.documentElement.dataset.theme =
 
 <!-- 分享结果 -->
 <dialog id="dlgShareResult">
-  <div class="dlg-form">
+  <div class="dlg-form share-result">
     <h3>✅ 分享创建成功</h3>
+    <div class="qr-wrap"><img id="shareQR" alt="二维码"></div>
     <label class="field">分享链接<input id="shareUrl" readonly></label>
-    <div id="shareCodeRow" class="field" hidden>提取码: <b id="shareCodeShow"></b></div>
+    <div id="shareCodeRow" class="code-row" hidden>提取码：<b id="shareCodeShow"></b></div>
     <div class="dlg-actions">
       <button class="btn primary" id="btnCopyShare">复制链接</button>
       <button class="btn" onclick="dlgShareResult.close()">关闭</button>
@@ -223,10 +384,10 @@ document.documentElement.dataset.theme =
   </div>
 </dialog>
 
-<!-- 移动: 选择目标文件夹 -->
+<!-- 移动 / 复制: 选择目标文件夹 -->
 <dialog id="dlgMove">
   <div class="dlg-form">
-    <h3>移动到…</h3>
+    <h3 id="moveTitle">移动到…</h3>
     <div class="breadcrumb" id="moveBreadcrumb"></div>
     <div class="movelist" id="moveList"></div>
     <div class="dlg-actions">
@@ -250,18 +411,53 @@ document.documentElement.dataset.theme =
   </form>
 </dialog>
 
-<!-- 预览 -->
+<!-- 新令牌结果 -->
+<dialog id="dlgTokenResult">
+  <div class="dlg-form">
+    <h3>🔑 令牌已创建</h3>
+    <p class="page-desc">请立即复制，令牌只显示这一次：</p>
+    <label class="field">令牌<input id="tokenValue" readonly></label>
+    <div class="dlg-actions">
+      <button class="btn primary" id="btnCopyToken">复制令牌</button>
+      <button class="btn" onclick="dlgTokenResult.close()">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 文本编辑器 -->
+<dialog id="dlgEditor" class="editor-dlg">
+  <div class="editor-head">
+    <span id="editorName" class="editor-name"></span>
+    <span class="spacer"></span>
+    <span class="editor-status" id="editorStatus"></span>
+    <button class="btn mini primary" id="btnEditorSave">保存</button>
+    <button class="btn mini" id="btnEditorClose">关闭</button>
+  </div>
+  <textarea id="editorArea" spellcheck="false"></textarea>
+</dialog>
+
+<!-- 预览器 -->
 <div class="preview-overlay" id="previewOverlay" hidden>
   <div class="preview-top">
-    <span id="previewTitle"></span>
+    <span class="preview-title" id="previewTitle"></span>
     <span class="spacer"></span>
-    <a class="btn" id="previewDownload" href="#">下载</a>
-    <button class="btn" id="previewClose">✕ 关闭</button>
+    <button class="btn ghost-light" id="previewFav" title="收藏"></button>
+    <a class="btn ghost-light" id="previewDownload" href="#">下载</a>
+    <button class="btn ghost-light" id="previewClose">✕</button>
   </div>
+  <button class="preview-nav prev" id="previewPrev" title="上一个">‹</button>
+  <button class="preview-nav next" id="previewNext" title="下一个">›</button>
   <div class="preview-body" id="previewBody"></div>
 </div>
 
 <div class="toast" id="toast" hidden></div>
+<div id="uploadDock" class="upload-dock" hidden>
+  <div class="dock-head" id="dockHead">
+    <span id="dockTitle">上传</span>
+    <button class="iconbtn" id="dockToggle" title="折叠/展开">▾</button>
+  </div>
+  <div class="dock-body" id="dockBody"></div>
+</div>
 <script src="/static/app.js"></script>
 </body>
 </html>

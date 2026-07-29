@@ -66,7 +66,7 @@ func (s *Server) handleList(c *gin.Context) {
 	cache := effCache{}
 
 	var breadcrumb []gin.H
-	dirEff := s.cfg.DefaultAccess
+	dirEff := s.defaultAccess()
 	if parentID != 0 {
 		parent, err := s.getNode(parentID)
 		if err != nil || !parent.IsDir {
@@ -121,7 +121,8 @@ func (s *Server) handleSearch(c *gin.Context) {
 	}
 	cache := effCache{}
 	var nodes []models.Node
-	s.db.Where("deleted = ? AND name LIKE ?", false, "%"+kw+"%").
+	// lower() 两侧转小写, 保证 SQLite 与 PostgreSQL 行为一致(不区分大小写)
+	s.db.Where("deleted = ? AND LOWER(name) LIKE ?", false, "%"+strings.ToLower(kw)+"%").
 		Order("is_dir DESC, name ASC").Limit(200).Find(&nodes)
 	views := []nodeView{}
 	for _, n := range nodes {
@@ -151,7 +152,7 @@ func (s *Server) handleMkdir(c *gin.Context) {
 			errJSON(c, 404, "父文件夹不存在")
 			return
 		}
-		if !s.canRead(u, p) {
+		if !s.canWrite(u, p) {
 			errJSON(c, 403, "无权在此创建")
 			return
 		}
@@ -229,7 +230,7 @@ func (s *Server) handleUpload(c *gin.Context) {
 			errJSON(c, 404, "目标文件夹不存在")
 			return
 		}
-		if !s.canRead(u, p) {
+		if !s.canWrite(u, p) {
 			errJSON(c, 403, "无权上传到此文件夹")
 			return
 		}
@@ -278,19 +279,37 @@ func (s *Server) handleUpload(c *gin.Context) {
 			return
 		}
 		name := sanitizeName(filepath.Base(fh.Filename))
-		mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
-		if mimeType == "" {
-			mimeType = "application/octet-stream"
-		}
 		node := models.Node{
 			ParentID: parentID, Name: s.uniqueName(parentID, name),
-			IsDir: false, Size: fh.Size, MimeType: mimeType,
+			IsDir: false, Size: fh.Size, MimeType: mimeByName(name),
 			StorageType: storageType, StorageKey: key, OwnerID: u.ID,
 		}
 		s.db.Create(&node)
 		created = append(created, s.toView(cache, u, node))
 	}
+	if len(created) > 0 {
+		s.audit(c, "upload", fmt.Sprintf("上传 %d 个文件到 %s", len(created), uploadDirLabel(c, s, parentID)))
+	}
 	c.JSON(200, gin.H{"nodes": created})
+}
+
+// mimeByName 按扩展名推断 MIME。
+func mimeByName(name string) string {
+	m := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+	if m == "" {
+		return "application/octet-stream"
+	}
+	return m
+}
+
+func uploadDirLabel(_ *gin.Context, s *Server, parentID *uint) string {
+	if parentID == nil {
+		return "根目录"
+	}
+	if n, err := s.getNode(*parentID); err == nil {
+		return n.Name
+	}
+	return "?"
 }
 
 func (s *Server) handleDownload(c *gin.Context) {
@@ -313,6 +332,10 @@ func (s *Server) handleDownload(c *gin.Context) {
 		return
 	}
 	s.db.Model(n).UpdateColumn("downloads", gorm.Expr("downloads + 1"))
+	s.touchRecent(u, n.ID)
+	if c.Query("inline") != "1" {
+		s.audit(c, "download", "下载 "+n.Name)
+	}
 	s.serveNode(c, n, c.Query("inline") == "1")
 }
 
@@ -411,7 +434,7 @@ func (s *Server) handleMove(c *gin.Context) {
 			errJSON(c, 404, "目标文件夹不存在")
 			return
 		}
-		if !s.canRead(u, t) {
+		if !s.canWrite(u, t) {
 			errJSON(c, 403, "无权移动到该文件夹")
 			return
 		}
@@ -465,8 +488,119 @@ func (s *Server) handleDelete(c *gin.Context) {
 		s.db.Model(&models.Node{}).Where("id = ?", n.ID).Update("trash_root", true)
 		// 删除节点上挂的分享链接
 		s.db.Delete(&models.Share{}, "node_id IN ?", ids)
+		s.audit(c, "delete", "删除 "+n.Name)
 	}
 	c.JSON(200, gin.H{"ok": true})
+}
+
+// handleCopy 复制文件/文件夹到目标目录(内容也复制一份, 与原文件互不影响)。
+func (s *Server) handleCopy(c *gin.Context) {
+	u := currentUser(c)
+	var req struct {
+		IDs    []uint `json:"ids"`
+		Target uint   `json:"target"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
+		errJSON(c, 400, "参数错误")
+		return
+	}
+	var targetID *uint
+	if req.Target != 0 {
+		t, err := s.getNode(req.Target)
+		if err != nil || !t.IsDir {
+			errJSON(c, 404, "目标文件夹不存在")
+			return
+		}
+		if !s.canWrite(u, t) {
+			errJSON(c, 403, "无权复制到该文件夹")
+			return
+		}
+		targetID = &t.ID
+	}
+	// 预计算体积做容量检查
+	var totalSize int64
+	for _, id := range req.IDs {
+		n, err := s.getNode(id)
+		if err != nil {
+			continue
+		}
+		if !s.canRead(u, n) {
+			errJSON(c, 403, "无权复制 "+n.Name)
+			return
+		}
+		if n.IsDir && targetID != nil && s.isDescendant(*targetID, n.ID) {
+			errJSON(c, 400, "不能把文件夹复制到它自己内部")
+			return
+		}
+		ids := s.subtreeIDs(n.ID)
+		var sz int64
+		s.db.Model(&models.Node{}).Where("id IN ? AND is_dir = ?", ids, false).
+			Select("COALESCE(SUM(size),0)").Scan(&sz)
+		totalSize += sz
+	}
+	if maxSt := s.cfg.MaxStorageBytes(); maxSt > 0 && s.usedBytes()+totalSize > maxSt {
+		errJSON(c, 507, "存储空间不足, 无法复制")
+		return
+	}
+
+	// 逐节点校验读权限: 防止通过复制可读的父文件夹, 把其中他人设为私有的子文件顺带复制出来(IDOR)。
+	cache := effCache{}
+	var copyNode func(src *models.Node, destParent *uint) error
+	copyNode = func(src *models.Node, destParent *uint) error {
+		dup := models.Node{
+			ParentID: destParent, Name: s.uniqueName(destParent, src.Name),
+			IsDir: src.IsDir, Size: src.Size, MimeType: src.MimeType,
+			StorageType: src.StorageType, OwnerID: u.ID,
+			Access: src.Access, DailyLimit: src.DailyLimit,
+		}
+		if !src.IsDir {
+			backend, ok := s.backends[src.StorageType]
+			if !ok {
+				return fmt.Errorf("存储后端未启用")
+			}
+			rc, err := backend.Get(src.StorageKey)
+			if err != nil {
+				return err
+			}
+			newKey := randToken(16)
+			err = backend.Put(newKey, rc, src.Size)
+			rc.Close()
+			if err != nil {
+				return err
+			}
+			dup.StorageKey = newKey
+		}
+		if err := s.db.Create(&dup).Error; err != nil {
+			return err
+		}
+		if src.IsDir {
+			var children []models.Node
+			s.db.Where("deleted = ? AND parent_id = ?", false, src.ID).Find(&children)
+			for i := range children {
+				if !s.canReadCached(cache, u, &children[i]) {
+					continue // 跳过无权读取的子节点, 不予复制
+				}
+				if err := copyNode(&children[i], &dup.ID); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	copied := 0
+	for _, id := range req.IDs {
+		n, err := s.getNode(id)
+		if err != nil {
+			continue
+		}
+		if err := copyNode(n, targetID); err != nil {
+			errJSON(c, 500, "复制失败: "+err.Error())
+			return
+		}
+		copied++
+	}
+	s.audit(c, "copy", fmt.Sprintf("复制 %d 项", copied))
+	c.JSON(200, gin.H{"ok": true, "copied": copied})
 }
 
 func (s *Server) handlePerm(c *gin.Context) {
@@ -544,14 +678,16 @@ func (s *Server) handleTrashRestore(c *gin.Context) {
 		ids := s.subtreeIDs(n.ID)
 		updates := map[string]any{"deleted": false, "deleted_at": nil, "trash_root": false}
 		s.db.Model(&models.Node{}).Where("id IN ?", ids).Updates(updates)
-		// 原父目录已不存在(被彻底删除)则恢复到根目录
+		// 原父目录已不存在(被彻底删除)则恢复到根目录; 重名检测须用恢复后的真实父级
+		effParent := n.ParentID
 		if n.ParentID != nil {
 			if _, err := s.getNode(*n.ParentID); err != nil {
 				s.db.Model(&models.Node{}).Where("id = ?", n.ID).Update("parent_id", nil)
+				effParent = nil
 			}
 		}
 		s.db.Model(&models.Node{}).Where("id = ?", n.ID).
-			Update("name", s.uniqueName(n.ParentID, n.Name))
+			Update("name", s.uniqueName(effParent, n.Name))
 	}
 	c.JSON(200, gin.H{"ok": true})
 }
@@ -578,16 +714,25 @@ func (s *Server) handleTrashPurge(c *gin.Context) {
 		if !s.canWrite(u, &root) {
 			continue
 		}
-		ids := s.subtreeIDs(root.ID)
-		var files []models.Node
-		s.db.Where("id IN ? AND is_dir = ?", ids, false).Find(&files)
-		for _, f := range files {
-			if backend, ok := s.backends[f.StorageType]; ok {
-				backend.Delete(f.StorageKey)
-			}
-		}
-		s.db.Delete(&models.Node{}, "id IN ?", ids)
-		s.db.Delete(&models.DailyDownload{}, "node_id IN ?", ids)
+		s.purgeSubtree(&root)
 	}
+	s.audit(c, "purge", fmt.Sprintf("彻底删除 %d 项", len(roots)))
 	c.JSON(200, gin.H{"ok": true})
+}
+
+// purgeSubtree 彻底删除一棵回收站子树: 清空 blob、缩略图与全部关联记录。
+func (s *Server) purgeSubtree(root *models.Node) {
+	ids := s.subtreeIDs(root.ID)
+	var files []models.Node
+	s.db.Where("id IN ? AND is_dir = ?", ids, false).Find(&files)
+	for _, f := range files {
+		if backend, ok := s.backends[f.StorageType]; ok {
+			backend.Delete(f.StorageKey)
+		}
+		s.removeThumb(f.ID)
+	}
+	s.db.Delete(&models.Node{}, "id IN ?", ids)
+	s.db.Delete(&models.DailyDownload{}, "node_id IN ?", ids)
+	s.db.Delete(&models.Favorite{}, "node_id IN ?", ids)
+	s.db.Delete(&models.Recent{}, "node_id IN ?", ids)
 }

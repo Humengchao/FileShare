@@ -15,6 +15,12 @@ const sessionTTL = 7 * 24 * time.Hour
 
 func (s *Server) authMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// API 令牌优先(脚本/curl 场景)
+		if u := s.tokenUser(c); u != nil {
+			c.Set("user", u)
+			c.Next()
+			return
+		}
 		token, err := c.Cookie(sessionCookie)
 		if err != nil || token == "" {
 			c.Next()
@@ -96,6 +102,7 @@ func (s *Server) handleLogin(c *gin.Context) {
 	err := s.db.First(&user, "username = ?", req.Username).Error
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)) != nil {
 		s.recordLoginFail(ip)
+		s.audit(c, "login_fail", "登录失败: "+req.Username)
 		errJSON(c, 401, "用户名或密码错误")
 		return
 	}
@@ -103,6 +110,8 @@ func (s *Server) handleLogin(c *gin.Context) {
 	s.db.Create(&models.Session{Token: token, UserID: user.ID, ExpiresAt: time.Now().Add(sessionTTL)})
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(sessionCookie, token, int(sessionTTL.Seconds()), "/", "", false, true)
+	c.Set("user", &user)
+	s.audit(c, "login", "登录成功")
 	c.JSON(200, gin.H{"user": user})
 }
 
@@ -122,7 +131,7 @@ func (s *Server) handleMe(c *gin.Context) {
 		"max_bytes":      s.cfg.MaxStorageBytes(),
 		"max_upload":     s.cfg.MaxUploadBytes(),
 		"oss_enabled":    s.cfg.OSS.Enabled,
-		"default_access": s.cfg.DefaultAccess,
+		"default_access": s.defaultAccess(),
 	}
 	c.JSON(200, resp)
 }

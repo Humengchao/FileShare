@@ -1,6 +1,8 @@
 package server
 
 import (
+	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +18,7 @@ func (s *Server) handleShareCreate(c *gin.Context) {
 		Password     string `json:"password"`
 		ExpiresHours int    `json:"expires_hours"` // 0=永久
 		MaxDownloads int    `json:"max_downloads"` // 0=不限
+		AllowUpload  bool   `json:"allow_upload"`  // 收集箱: 访客可上传(仅文件夹)
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		errJSON(c, 400, "参数错误")
@@ -30,15 +33,20 @@ func (s *Server) handleShareCreate(c *gin.Context) {
 		errJSON(c, 403, "只能分享自己的文件")
 		return
 	}
+	if req.AllowUpload && !n.IsDir {
+		errJSON(c, 400, "只有文件夹分享才能开启访客上传")
+		return
+	}
 	share := models.Share{
 		Token: randToken(8), NodeID: n.ID, Password: req.Password,
-		MaxDownloads: req.MaxDownloads, CreatedBy: u.ID,
+		MaxDownloads: req.MaxDownloads, AllowUpload: req.AllowUpload, CreatedBy: u.ID,
 	}
 	if req.ExpiresHours > 0 {
 		t := time.Now().Add(time.Duration(req.ExpiresHours) * time.Hour)
 		share.ExpiresAt = &t
 	}
 	s.db.Create(&share)
+	s.audit(c, "share", "创建分享 "+n.Name)
 	c.JSON(200, gin.H{"share": share, "url": "/s/" + share.Token})
 }
 
@@ -123,8 +131,75 @@ func (s *Server) handleShareInfo(c *gin.Context) {
 		"name": n.Name, "is_dir": n.IsDir, "size": n.Size,
 		"mime_type": n.MimeType, "node_id": n.ID,
 		"downloads": share.Downloads, "max_downloads": share.MaxDownloads,
-		"expires_at": share.ExpiresAt,
+		"expires_at": share.ExpiresAt, "allow_upload": share.AllowUpload,
 	})
+}
+
+// handleShareUpload 收集箱: 访客往开启了 allow_upload 的文件夹分享里上传文件。
+func (s *Server) handleShareUpload(c *gin.Context) {
+	share, root, ok := s.loadShare(c)
+	if !ok {
+		return
+	}
+	if !share.AllowUpload || !root.IsDir {
+		errJSON(c, 403, "该分享未开启访客上传")
+		return
+	}
+	form, err := c.MultipartForm()
+	if err != nil {
+		errJSON(c, 400, "上传数据无效")
+		return
+	}
+	files := form.File["files"]
+	if len(files) == 0 {
+		errJSON(c, 400, "没有文件")
+		return
+	}
+	if len(files) > 50 {
+		errJSON(c, 400, "一次最多上传 50 个文件")
+		return
+	}
+	backend, storageType := s.backends["local"], "local"
+	if b, ok := s.backends[s.cfg.DefaultStorage]; ok {
+		backend, storageType = b, s.cfg.DefaultStorage
+	}
+	maxUpload := s.cfg.MaxUploadBytes()
+	maxStorage := s.cfg.MaxStorageBytes()
+	names := []string{}
+	for _, fh := range files {
+		if maxUpload > 0 && fh.Size > maxUpload {
+			errJSON(c, 413, "文件超过单文件大小上限")
+			return
+		}
+		if maxStorage > 0 && s.usedBytes()+fh.Size > maxStorage {
+			errJSON(c, 507, "存储空间已满")
+			return
+		}
+		src, err := fh.Open()
+		if err != nil {
+			errJSON(c, 500, "读取上传文件失败")
+			return
+		}
+		key := randToken(16)
+		err = backend.Put(key, src, fh.Size)
+		src.Close()
+		if err != nil {
+			errJSON(c, 500, "保存失败: "+err.Error())
+			return
+		}
+		name := sanitizeName(filepath.Base(fh.Filename))
+		node := models.Node{
+			ParentID: &root.ID, Name: s.uniqueName(&root.ID, name),
+			IsDir: false, Size: fh.Size, MimeType: mimeByName(name),
+			StorageType: storageType, StorageKey: key, OwnerID: share.CreatedBy,
+			// 收集来的文件设为私有: 仅所有者可见, 其他访客无法在分享里浏览/下载
+			Access: "private",
+		}
+		s.db.Create(&node)
+		names = append(names, node.Name)
+	}
+	s.audit(c, "share_upload", fmt.Sprintf("收集箱[%s]收到 %d 个文件", root.Name, len(names)))
+	c.JSON(200, gin.H{"ok": true, "count": len(names)})
 }
 
 // handleShareBrowse 浏览分享的文件夹, dir 必须在分享子树内。
@@ -151,11 +226,22 @@ func (s *Server) handleShareBrowse(c *gin.Context) {
 		Size  int64  `json:"size"`
 		Mime  string `json:"mime_type"`
 	}
+	cache := effCache{}
 	items := []item{}
-	for _, n := range nodes {
+	for i := range nodes {
+		n := nodes[i]
+		// 私有节点(如收集箱里别人上传的文件)不对匿名分享访客展示
+		if s.effAccess(cache, &n) == "private" {
+			continue
+		}
 		items = append(items, item{n.ID, n.Name, n.IsDir, n.Size, n.MimeType})
 	}
 	c.JSON(200, gin.H{"nodes": items})
+}
+
+// shareAccessible: 分享访客能否访问该节点(私有节点即便在分享子树内也不开放)。
+func (s *Server) shareAccessible(cache effCache, n *models.Node) bool {
+	return s.effAccess(cache, n) != "private"
 }
 
 // handleShareZip 把分享的文件夹打包下载, 计 1 次分享下载, 每个文件仍受每日限额约束。
@@ -173,7 +259,11 @@ func (s *Server) handleShareZip(c *gin.Context) {
 		return
 	}
 	s.db.Model(share).UpdateColumn("downloads", gorm.Expr("downloads + 1"))
+	cache := effCache{}
 	s.writeZip(c, root, func(f *models.Node) bool {
+		if !s.shareAccessible(cache, f) { // 私有节点(收集箱他人上传)不打包
+			return false
+		}
 		if !s.checkDailyLimit(f) {
 			return false
 		}
@@ -203,6 +293,10 @@ func (s *Server) handleShareDownload(c *gin.Context) {
 			return
 		}
 		target = n
+	}
+	if !s.shareAccessible(effCache{}, target) { // 私有节点不对分享访客开放
+		errJSON(c, 403, "无权下载该文件")
+		return
 	}
 	if target.IsDir {
 		errJSON(c, 400, "不能直接下载文件夹")

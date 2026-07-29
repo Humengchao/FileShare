@@ -19,6 +19,7 @@ type OSSConfig struct {
 type Config struct {
 	Listen         string    `yaml:"listen"`
 	DataDir        string    `yaml:"data_dir"`
+	DBURL          string    `yaml:"db_url"`          // 留空=SQLite; postgres://user:pass@host:port/dbname 用 PG
 	DefaultAccess  string    `yaml:"default_access"`  // 根目录默认权限: public / login / private
 	DefaultStorage string    `yaml:"default_storage"` // 新上传文件默认存储: local / oss
 	MaxStorageGB   float64   `yaml:"max_storage_gb"`  // 全站容量上限, 0=不限
@@ -28,7 +29,9 @@ type Config struct {
 
 const defaultYAML = `# FileShare 配置文件
 listen: ":8080"
-data_dir: "./data"          # SQLite 数据库和本地文件存放目录
+data_dir: "./data"          # 本地文件/缩略图/分片临时目录; 未配 db_url 时 SQLite 也放这里
+# db_url: ""                # 留空用 SQLite; 填 postgres://user:pass@host:5432/fileshare 用 PostgreSQL
+                            # (库不存在会自动创建; 推荐通过环境变量 FS_DB_URL 传入以免密码落盘)
 default_access: "public"    # 根目录默认权限: public(公开) / login(登录可下载) / private(仅管理员)
 default_storage: "local"    # 新上传文件默认存储位置: local / oss
 max_storage_gb: 50          # 全站占用磁盘空间上限(GB), 0 表示不限制
@@ -54,6 +57,7 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	set("FS_LISTEN", &cfg.Listen)
 	set("FS_DATA_DIR", &cfg.DataDir)
+	set("FS_DB_URL", &cfg.DBURL)
 	set("FS_OSS_ENDPOINT", &cfg.OSS.Endpoint)
 	set("FS_OSS_BUCKET", &cfg.OSS.Bucket)
 	set("FS_OSS_PREFIX", &cfg.OSS.Prefix)

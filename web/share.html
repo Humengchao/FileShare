@@ -16,30 +16,22 @@ document.documentElement.dataset.theme =
 <div class="share-page">
   <div class="share-brand">
     <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
-    FileShare
+    <span id="brandName">FileShare</span>
   </div>
-  <div class="share-card" id="card">
-    <h2>加载中…</h2>
-  </div>
+  <div class="share-card" id="card"><h2>加载中…</h2></div>
 </div>
+<div class="toast" id="toast" hidden></div>
 
 <script>
 "use strict";
 const token = location.pathname.split("/").pop();
 let password = "";
+let curInfo = null, curDir = 0;
 const card = document.getElementById("card");
 
-function esc(s) {
-  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-}
-function fmtSize(n) {
-  if (n == null) return "";
-  if (n < 1024) return n + " B";
-  const units = ["KB","MB","GB","TB"];
-  let i = -1;
-  do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
-  return n.toFixed(n >= 100 ? 0 : 1) + " " + units[i];
-}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function fmtSize(n){if(n==null)return"";if(n<1024)return n+" B";const u=["KB","MB","GB","TB"];let i=-1;do{n/=1024;i++;}while(n>=1024&&i<u.length-1);return n.toFixed(n>=100?0:1)+" "+u[i];}
+let tt;function toast(m,k){const e=document.getElementById("toast");e.textContent=m;e.className="toast"+(k?" "+k:"");e.hidden=false;clearTimeout(tt);tt=setTimeout(()=>e.hidden=true,2600);}
 
 const ICON_DEFS = {
   folder: ['', `<path d="M2.5 6.2A2.2 2.2 0 0 1 4.7 4h4.6l2.2 2.2h7.8a2.2 2.2 0 0 1 2.2 2.2v9.4a2.2 2.2 0 0 1-2.2 2.2H4.7a2.2 2.2 0 0 1-2.2-2.2z" fill="#f7b83d"/><path d="M2.5 9h19v9.8a2.2 2.2 0 0 1-2.2 2.2H4.7a2.2 2.2 0 0 1-2.2-2.2z" fill="#fbcf66"/>`],
@@ -47,99 +39,97 @@ const ICON_DEFS = {
   video: ['#8b5cf6', `<path d="M9.5 7.8 17 12l-7.5 4.2z" fill="#fff"/>`],
   audio: ['#ec4899', `<circle cx="9.3" cy="15.7" r="2.3" fill="#fff"/><path d="M11.6 15.7V7.2l5.4-1.4v7.4" stroke="#fff" stroke-width="1.7" fill="none" stroke-linecap="round"/><circle cx="15.5" cy="13.2" r="1.9" fill="#fff"/>`],
   pdf: ['#e5484d', `<text x="12" y="15.5" font-size="7.2" font-weight="700" text-anchor="middle" fill="#fff" font-family="system-ui">PDF</text>`],
-  archive: ['#f97316', `<text x="12" y="15.5" font-size="7.2" font-weight="700" text-anchor="middle" fill="#fff" font-family="system-ui">ZIP</text>`],
+  archive: ['#f97316', `<text x="12" y="15.5" font-size="7" font-weight="700" text-anchor="middle" fill="#fff" font-family="system-ui">ZIP</text>`],
   lock: ['#64748b', `<rect x="6.5" y="10.5" width="11" height="8" rx="1.6" fill="#fff"/><path d="M9 10.5V8.2a3 3 0 0 1 6 0v2.3" stroke="#fff" stroke-width="1.7" fill="none"/>`],
   file: ['#7c8aa0', `<path d="M8 7.5h8M8 11h8M8 14.5h5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>`],
 };
-function iconSVG(kind, size) {
-  const [bg, glyph] = ICON_DEFS[kind] || ICON_DEFS.file;
-  const rect = bg ? `<rect width="24" height="24" rx="6.5" fill="${bg}"/>` : "";
-  return `<svg viewBox="0 0 24 24" style="width:${size}px;height:${size}px">${rect}${glyph}</svg>`;
-}
-function kindOf(isDir, mime) {
-  if (isDir) return "folder";
-  mime = mime || "";
-  if (mime.startsWith("image/")) return "image";
-  if (mime.startsWith("video/")) return "video";
-  if (mime.startsWith("audio/")) return "audio";
-  if (mime.includes("pdf")) return "pdf";
-  if (/zip|rar|7z|tar/.test(mime)) return "archive";
-  return "file";
-}
-function qs(extra) {
-  const parts = [];
-  if (password) parts.push("password=" + encodeURIComponent(password));
-  if (extra) parts.push(extra);
-  return parts.length ? "?" + parts.join("&") : "";
-}
+function iconSVG(kind,size){const[bg,glyph]=ICON_DEFS[kind]||ICON_DEFS.file;const rect=bg?`<rect width="24" height="24" rx="6.5" fill="${bg}"/>`:"";return `<svg viewBox="0 0 24 24" style="width:${size}px;height:${size}px">${rect}${glyph}</svg>`;}
+function kindOf(isDir,mime,name){if(isDir)return"folder";mime=mime||"";name=(name||"").toLowerCase();if(mime.startsWith("image/"))return"image";if(mime.startsWith("video/"))return"video";if(mime.startsWith("audio/"))return"audio";if(mime.includes("pdf"))return"pdf";if(/zip|rar|7z|tar/.test(mime)||/\.(zip|rar|7z|tar|gz)$/.test(name))return"archive";return"file";}
+function qs(extra){const p=[];if(password)p.push("password="+encodeURIComponent(password));if(extra)p.push(extra);return p.length?"?"+p.join("&"):"";}
 
-function showError(msg) {
-  card.innerHTML = `<div class="bigicon">${iconSVG("lock", 56)}</div><h2>${esc(msg)}</h2>`;
-}
-
-function showPasswordForm(wrong) {
-  card.innerHTML = `
-    <div class="bigicon">${iconSVG("lock", 56)}</div>
-    <h2>此分享需要提取码</h2>
-    ${wrong ? '<div class="meta" style="color:var(--danger)">提取码错误, 请重试</div>' : '<div class="meta">请输入分享者提供的提取码</div>'}
+function showError(msg){card.innerHTML=`<div class="bigicon">${iconSVG("lock",56)}</div><h2>${esc(msg)}</h2>`;}
+function showPasswordForm(wrong){
+  card.innerHTML=`<div class="bigicon">${iconSVG("lock",56)}</div><h2>此分享需要提取码</h2>
+    ${wrong?'<div class="meta" style="color:var(--danger)">提取码错误，请重试</div>':'<div class="meta">请输入分享者提供的提取码</div>'}
     <input id="pw" placeholder="提取码" autocomplete="off">
     <div style="margin-top:16px"><button class="btn primary" id="go">提取文件</button></div>`;
-  const pw = document.getElementById("pw");
-  const go = () => { password = pw.value.trim(); load(); };
-  document.getElementById("go").onclick = go;
-  pw.onkeydown = e => { if (e.key === "Enter") go(); };
-  pw.focus();
+  const pw=document.getElementById("pw");
+  const go=()=>{password=pw.value.trim();load();};
+  document.getElementById("go").onclick=go;
+  pw.onkeydown=e=>{if(e.key==="Enter")go();};pw.focus();
 }
 
-async function load() {
-  const res = await fetch(`/api/s/${token}${qs()}`);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (data.need_password) showPasswordForm(password !== "");
-    else showError(data.error || "加载失败");
-    return;
-  }
-  if (data.is_dir) showDir(data);
-  else showFile(data);
+async function load(){
+  const res=await fetch(`/api/s/${token}${qs()}`);
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){if(data.need_password)showPasswordForm(password!=="");else showError(data.error||"加载失败");return;}
+  curInfo=data;
+  if(data.is_dir)showDir(data,0);else showFile(data);
 }
 
-function showFile(info) {
-  card.innerHTML = `
-    <div class="bigicon">${iconSVG(kindOf(false, info.mime_type), 64)}</div>
+function showFile(info){
+  const url=location.origin+"/s/"+token;
+  card.innerHTML=`
+    <div class="bigicon">${iconSVG(kindOf(false,info.mime_type,info.name),68)}</div>
     <h2>${esc(info.name)}</h2>
-    <div class="meta">${fmtSize(info.size)} · 已下载 ${info.downloads}${info.max_downloads > 0 ? " / " + info.max_downloads : ""} 次
-      ${info.expires_at ? "<br>有效期至 " + new Date(info.expires_at).toLocaleString() : ""}</div>
-    <a class="btn primary" href="/api/s/${token}/dl${qs()}" style="font-size:15px;padding:10px 28px">⬇ 下载文件</a>`;
+    <div class="meta">${fmtSize(info.size)} · 已下载 ${info.downloads}${info.max_downloads>0?" / "+info.max_downloads:""} 次
+      ${info.expires_at?"<br>有效期至 "+new Date(info.expires_at).toLocaleString():""}</div>
+    <div class="share-actions">
+      <a class="btn primary" href="/api/s/${token}/dl${qs()}" style="font-size:15px;padding:11px 30px">⬇ 下载文件</a>
+    </div>`;
 }
 
-async function showDir(info, dirId) {
-  const res = await fetch(`/api/s/${token}/list${qs(dirId ? "dir=" + dirId : "")}`);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { showError(data.error || "加载失败"); return; }
-  card.innerHTML = `
-    <div class="bigicon">${iconSVG("folder", 64)}</div>
+async function showDir(info,dirId){
+  curDir=dirId;
+  const res=await fetch(`/api/s/${token}/list${qs(dirId?"dir="+dirId:"")}`);
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){showError(data.error||"加载失败");return;}
+  card.innerHTML=`
+    <div class="bigicon">${iconSVG("folder",68)}</div>
     <h2>${esc(info.name)}</h2>
-    <div class="meta">共 ${data.nodes.length} 项${dirId ? ' · <a href="javascript:void(0)" id="backRoot" style="color:var(--primary)">返回顶层</a>' : ""}</div>
+    <div class="meta">共 ${data.nodes.length} 项${dirId?' · <a href="javascript:void(0)" id="backRoot" style="color:var(--primary-ink)">返回顶层</a>':""}</div>
     <div class="share-actions">
       <a class="btn primary" href="/api/s/${token}/zip${qs()}">打包下载 ZIP</a>
     </div>
-    <div class="share-list">
-      <table class="filelist"><tbody>
-      ${data.nodes.map(n => `
-        <tr>
-          <td>${n.is_dir
-            ? `<span class="fname subdir" data-id="${n.id}"><span class="ficon">${iconSVG("folder", 24)}</span>${esc(n.name)}</span>`
-            : `<span class="fname"><span class="ficon">${iconSVG(kindOf(false, n.mime_type), 24)}</span>${esc(n.name)}</span>`}</td>
-          <td class="muted" style="width:90px">${n.is_dir ? "-" : fmtSize(n.size)}</td>
-          <td class="ops" style="width:80px">${n.is_dir ? "" :
-            `<a class="btn mini" href="/api/s/${token}/dl${qs("child=" + n.id)}">下载</a>`}</td>
-        </tr>`).join("") || '<tr><td class="muted">空文件夹</td></tr>'}
-      </tbody></table>
-    </div>`;
-  card.querySelectorAll(".subdir").forEach(el =>
-    el.addEventListener("click", () => showDir(info, Number(el.dataset.id))));
-  const back = document.getElementById("backRoot");
-  if (back) back.addEventListener("click", () => showDir(info));
+    <div class="share-list"><table class="filelist"><tbody>
+      ${data.nodes.map(n=>`<tr>
+        <td>${n.is_dir
+          ?`<span class="fname subdir" data-id="${n.id}" style="cursor:pointer"><span class="ficon">${iconSVG("folder",24)}</span>${esc(n.name)}</span>`
+          :`<span class="fname"><span class="ficon">${iconSVG(kindOf(false,n.mime_type,n.name),24)}</span>${esc(n.name)}</span>`}</td>
+        <td class="muted" style="width:90px">${n.is_dir?"-":fmtSize(n.size)}</td>
+        <td class="ops" style="width:80px">${n.is_dir?"":`<a class="btn mini" href="/api/s/${token}/dl${qs("child="+n.id)}">下载</a>`}</td>
+      </tr>`).join("")||'<tr><td class="muted">空文件夹</td></tr>'}
+    </tbody></table></div>
+    ${info.allow_upload?`<div class="dropbox" id="dropbox">
+      <div style="font-size:26px;margin-bottom:6px">📤</div>
+      <div><b style="color:var(--text)">上传文件到此分享</b></div>
+      <div style="margin-top:4px;font-size:12.5px">点击选择，或把文件拖到这里</div>
+      <input type="file" id="collectInput" multiple hidden>
+    </div>`:""}`;
+  card.querySelectorAll(".subdir").forEach(el=>el.addEventListener("click",()=>showDir(info,Number(el.dataset.id))));
+  const back=document.getElementById("backRoot");if(back)back.addEventListener("click",()=>showDir(info,0));
+  if(info.allow_upload)setupCollect();
+}
+
+function setupCollect(){
+  const box=document.getElementById("dropbox"),input=document.getElementById("collectInput");
+  box.addEventListener("click",()=>input.click());
+  input.addEventListener("change",()=>{uploadCollect([...input.files]);input.value="";});
+  ["dragenter","dragover"].forEach(ev=>box.addEventListener(ev,e=>{e.preventDefault();box.classList.add("dragover");}));
+  ["dragleave","drop"].forEach(ev=>box.addEventListener(ev,e=>{e.preventDefault();box.classList.remove("dragover");}));
+  box.addEventListener("drop",e=>{uploadCollect([...e.dataTransfer.files].filter(f=>f.size>0||f.type));});
+}
+async function uploadCollect(files){
+  if(!files.length)return;
+  const fd=new FormData();files.forEach(f=>fd.append("files",f));
+  toast(`上传 ${files.length} 个文件中…`);
+  try{
+    const res=await fetch(`/api/s/${token}/upload${qs()}`,{method:"POST",body:fd});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(d.error||"上传失败");
+    toast(`成功上传 ${d.count} 个文件`,"ok");
+    showDir(curInfo,curDir);
+  }catch(err){toast(err.message,"error");}
 }
 
 load();
