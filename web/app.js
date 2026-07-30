@@ -779,8 +779,40 @@ function startUpload({ file, parent }) {
   activeUploads++;
   const item = makeDockItem(file.name);
   const done = (ok, msg) => { activeUploads--; finishDockItem(item, ok, msg); if (ok && parent === state.cwd && state.view === "files" && !state.searching) refreshCurrent(); if (ok) refreshMe(); pumpUploads(); };
-  if (file.size > CHUNK_THRESHOLD) chunkedUpload(file, parent, item, done);
+  const storageType = $("storageSelect").hidden ? "" : $("storageSelect").value;
+  if (state.user?.is_admin && storageType === "oss") directOSSUpload(file, parent, item, done);
+  else if (file.size > CHUNK_THRESHOLD) chunkedUpload(file, parent, item, done);
   else simpleUpload(file, parent, item, done);
+}
+async function directOSSUpload(file, parent, item, done) {
+  const fill = item.querySelector(".up-fill"), status = item.querySelector(".up-status");
+  try {
+    status.textContent = "准备直传";
+    const init = await api("/admin/upload/oss/init", { json: { parent, name: file.name, size: file.size } });
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", init.upload_url);
+      Object.entries(init.headers || {}).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+      xhr.upload.onprogress = (e) => {
+        if (!e.lengthComputable) return;
+        const p = Math.round(e.loaded / e.total * 100);
+        fill.style.width = p + "%";
+        status.textContent = `OSS 直传 ${p}%`;
+      };
+      xhr.onerror = () => reject(new Error("OSS 直传失败，请检查 Bucket CORS 与 Endpoint"));
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(new Error(`OSS 直传失败 (${xhr.status})`));
+      };
+      xhr.send(file);
+    });
+    status.textContent = "校验中";
+    await api("/admin/upload/oss/finish", { json: { id: init.upload_id } });
+    done(true);
+  } catch (err) {
+    done(false, "失败");
+    errToast(err.message);
+  }
 }
 function simpleUpload(file, parent, item, done) {
   const fill = item.querySelector(".up-fill"), status = item.querySelector(".up-status");
@@ -980,13 +1012,19 @@ function openPerm(id) {
   document.querySelectorAll('input[name="perm"]').forEach((r) => (r.checked = r.value === (n.access || "")));
   $("permLimit").value = n.daily_limit || 0;
   $("permLimitField").hidden = n.is_dir;
+  const showOSSDirect = !!(state.user?.is_admin && !n.is_dir && n.storage_type === "oss");
+  $("permOSSDirectField").hidden = !showOSSDirect;
+  $("permOSSDirectLimit").value = n.oss_direct_limit || 0;
+  $("permOSSDirectUsed").textContent = `已签发 ${n.oss_direct_downloads || 0} 次匿名 OSS 直链。调高上限可继续开放，设为 0 立即停止。`;
   $("dlgPerm").showModal();
 }
 $("permOk").addEventListener("click", async (e) => {
   e.preventDefault();
   const access = document.querySelector('input[name="perm"]:checked')?.value ?? "";
   try {
-    await api("/perm", { json: { id: permTarget, access, daily_limit: Number($("permLimit").value) || 0 } });
+    const payload = { id: permTarget, access, daily_limit: Number($("permLimit").value) || 0 };
+    if (!$("permOSSDirectField").hidden) payload.oss_direct_limit = Number($("permOSSDirectLimit").value) || 0;
+    await api("/perm", { json: payload });
     $("dlgPerm").close(); toast("权限已更新", "ok"); refreshCurrent();
   } catch (err) { errToast(err.message); }
 });

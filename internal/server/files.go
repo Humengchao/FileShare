@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -14,14 +15,17 @@ import (
 	"gorm.io/gorm"
 
 	"fileshare/internal/models"
+	"fileshare/internal/storage"
 )
 
 // nodeView 是返回给前端的节点信息, 附带计算出的有效权限等。
 type nodeView struct {
 	models.Node
-	EffAccess string `json:"eff_access"`
-	TodayDL   int    `json:"today_dl"`
-	CanWrite  bool   `json:"can_write"`
+	EffAccess          string `json:"eff_access"`
+	TodayDL            int    `json:"today_dl"`
+	CanWrite           bool   `json:"can_write"`
+	OSSDirectLimit     *int   `json:"oss_direct_limit,omitempty"`
+	OSSDirectDownloads *int64 `json:"oss_direct_downloads,omitempty"`
 }
 
 func (s *Server) toView(cache effCache, u *models.User, n models.Node) nodeView {
@@ -29,12 +33,17 @@ func (s *Server) toView(cache effCache, u *models.User, n models.Node) nodeView 
 	if !n.IsDir && n.DailyLimit > 0 {
 		today = s.todayDownloads(n.ID)
 	}
-	return nodeView{
+	v := nodeView{
 		Node:      n,
 		EffAccess: s.effAccess(cache, &n),
 		TodayDL:   today,
 		CanWrite:  s.canWrite(u, &n),
 	}
+	if u != nil && u.IsAdmin && !n.IsDir && n.StorageType == "oss" {
+		v.OSSDirectLimit = &n.OSSDirectLimit
+		v.OSSDirectDownloads = &n.OSSDirectDownloads
+	}
+	return v
 }
 
 // getNode 取未删除的节点。
@@ -338,20 +347,35 @@ func (s *Server) handleDownload(c *gin.Context) {
 	s.serveNode(c, n, c.Query("inline") == "1")
 }
 
-// serveNode 把文件送达浏览器: 本地文件直接发送(支持 Range), OSS 302 到签名地址。
+// serveNode 把文件送达浏览器:
+//   - 本地文件由 net/http 直接发送;
+//   - OSS 默认由 FileShare 中转;
+//   - 管理员可直连 OSS;
+//   - 匿名用户仅在该文件还有 OSS 直连额度时获得短时签名地址。
 func (s *Server) serveNode(c *gin.Context, n *models.Node, inline bool) {
 	backend, ok := s.backend(n.StorageType)
 	if !ok {
 		errJSON(c, 500, "该文件的存储后端未启用: "+n.StorageType)
 		return
 	}
+	if n.StorageType == "oss" {
+		u := currentUser(c)
+		mayDirect := (u != nil && u.IsAdmin) || (u == nil && n.OSSDirectLimit > 0)
+		if mayDirect {
+			served, err := backend.Serve(n.StorageKey, n.Name, inline)
+			if err == nil && served.RedirectURL != "" && s.reserveOSSDirect(u, n) {
+				c.Header("Cache-Control", "private, no-store")
+				c.Redirect(http.StatusFound, served.RedirectURL)
+				return
+			}
+		}
+		s.proxyStoredFile(c, backend, n, inline)
+		return
+	}
+
 	served, err := backend.Serve(n.StorageKey, n.Name, inline)
 	if err != nil {
 		errJSON(c, 500, "读取文件失败: "+err.Error())
-		return
-	}
-	if served.RedirectURL != "" {
-		c.Redirect(http.StatusFound, served.RedirectURL)
 		return
 	}
 	disposition := "attachment"
@@ -362,6 +386,108 @@ func (s *Server) serveNode(c *gin.Context, n *models.Node, inline bool) {
 		fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, url.PathEscape(n.Name)))
 	c.Header("Content-Type", n.MimeType)
 	http.ServeFile(c.Writer, c.Request, served.FilePath)
+}
+
+// reserveOSSDirect 原子地预留一次 OSS 直连额度。登录管理员不消耗匿名额度。
+func (s *Server) reserveOSSDirect(u *models.User, n *models.Node) bool {
+	if u != nil {
+		return u.IsAdmin
+	}
+	if n.OSSDirectLimit <= 0 {
+		return false
+	}
+	res := s.db.Model(&models.Node{}).
+		Where("id = ? AND oss_direct_limit > 0 AND oss_direct_downloads < oss_direct_limit", n.ID).
+		UpdateColumn("oss_direct_downloads", gorm.Expr("oss_direct_downloads + 1"))
+	if res.Error == nil && res.RowsAffected == 1 {
+		n.OSSDirectDownloads++
+		return true
+	}
+	return false
+}
+
+// proxyStoredFile 从存储后端读取内容并由 FileShare 转发，支持单段 bytes Range。
+func (s *Server) proxyStoredFile(c *gin.Context, backend storage.Backend, n *models.Node, inline bool) {
+	start, end, partial, err := parseByteRange(c.GetHeader("Range"), n.Size)
+	if err != nil {
+		c.Header("Content-Range", fmt.Sprintf("bytes */%d", n.Size))
+		c.Status(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+
+	var rc io.ReadCloser
+	if partial {
+		ranged, ok := backend.(storage.RangeGetter)
+		if !ok {
+			errJSON(c, 500, "存储后端不支持 Range 中转")
+			return
+		}
+		rc, err = ranged.GetRange(n.StorageKey, start, end)
+	} else {
+		rc, err = backend.Get(n.StorageKey)
+	}
+	if err != nil {
+		errJSON(c, 502, "从存储后端读取文件失败: "+err.Error())
+		return
+	}
+	defer rc.Close()
+
+	disposition := "attachment"
+	if inline {
+		disposition = "inline"
+	}
+	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, url.PathEscape(n.Name)))
+	c.Header("Content-Type", n.MimeType)
+	c.Header("Accept-Ranges", "bytes")
+	c.Header("X-Content-Type-Options", "nosniff")
+	length := n.Size
+	status := http.StatusOK
+	if partial {
+		length = end - start + 1
+		status = http.StatusPartialContent
+		c.Header("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, n.Size))
+	}
+	c.Header("Content-Length", strconv.FormatInt(length, 10))
+	c.Status(status)
+	_, _ = io.CopyN(c.Writer, rc, length)
+}
+
+func parseByteRange(header string, size int64) (start, end int64, partial bool, err error) {
+	if header == "" {
+		return 0, size - 1, false, nil
+	}
+	if size <= 0 || !strings.HasPrefix(header, "bytes=") || strings.Contains(header, ",") {
+		return 0, 0, false, fmt.Errorf("无效 Range")
+	}
+	parts := strings.SplitN(strings.TrimPrefix(header, "bytes="), "-", 2)
+	if len(parts) != 2 || (parts[0] == "" && parts[1] == "") {
+		return 0, 0, false, fmt.Errorf("无效 Range")
+	}
+	if parts[0] == "" {
+		suffix, e := strconv.ParseInt(parts[1], 10, 64)
+		if e != nil || suffix <= 0 {
+			return 0, 0, false, fmt.Errorf("无效 Range")
+		}
+		if suffix > size {
+			suffix = size
+		}
+		return size - suffix, size - 1, true, nil
+	}
+	start, err = strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || start < 0 || start >= size {
+		return 0, 0, false, fmt.Errorf("无效 Range")
+	}
+	end = size - 1
+	if parts[1] != "" {
+		end, err = strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || end < start {
+			return 0, 0, false, fmt.Errorf("无效 Range")
+		}
+		if end >= size {
+			end = size - 1
+		}
+	}
+	return start, end, true, nil
 }
 
 // handleZip 把文件夹打包成 ZIP 下载, 权限与每日限额逐文件生效。
@@ -550,7 +676,7 @@ func (s *Server) handleCopy(c *gin.Context) {
 			ParentID: destParent, Name: s.uniqueName(destParent, src.Name),
 			IsDir: src.IsDir, Size: src.Size, MimeType: src.MimeType,
 			StorageType: src.StorageType, OwnerID: u.ID,
-			Access: src.Access, DailyLimit: src.DailyLimit,
+			Access: src.Access, DailyLimit: src.DailyLimit, OSSDirectLimit: src.OSSDirectLimit,
 		}
 		if !src.IsDir {
 			backend, ok := s.backend(src.StorageType)
@@ -605,9 +731,10 @@ func (s *Server) handleCopy(c *gin.Context) {
 func (s *Server) handlePerm(c *gin.Context) {
 	u := currentUser(c)
 	var req struct {
-		ID         uint   `json:"id"`
-		Access     string `json:"access"`
-		DailyLimit int    `json:"daily_limit"`
+		ID             uint   `json:"id"`
+		Access         string `json:"access"`
+		DailyLimit     int    `json:"daily_limit"`
+		OSSDirectLimit *int   `json:"oss_direct_limit"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		errJSON(c, 400, "参数错误")
@@ -631,10 +758,25 @@ func (s *Server) handlePerm(c *gin.Context) {
 		errJSON(c, 403, "无权修改权限")
 		return
 	}
-	s.db.Model(n).Updates(map[string]any{
+	updates := map[string]any{
 		"access":      req.Access,
 		"daily_limit": req.DailyLimit,
-	})
+	}
+	if req.OSSDirectLimit != nil {
+		if !u.IsAdmin {
+			errJSON(c, 403, "只有管理员可修改 OSS 匿名直连额度")
+			return
+		}
+		if n.IsDir || n.StorageType != "oss" {
+			errJSON(c, 400, "只能为 OSS 文件设置匿名直连额度")
+			return
+		}
+		if *req.OSSDirectLimit < 0 {
+			*req.OSSDirectLimit = 0
+		}
+		updates["oss_direct_limit"] = *req.OSSDirectLimit
+	}
+	s.db.Model(n).Updates(updates)
 	c.JSON(200, gin.H{"ok": true})
 }
 

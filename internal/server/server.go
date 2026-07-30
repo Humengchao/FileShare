@@ -128,6 +128,8 @@ func (s *Server) Run() error {
 		admin.POST("/users", s.handleUserCreate)
 		admin.POST("/users/delete", s.handleUserDelete)
 		admin.POST("/users/reset_password", s.handleUserResetPassword)
+		admin.POST("/upload/oss/init", s.handleOSSDirectUploadInit)
+		admin.POST("/upload/oss/finish", s.handleOSSDirectUploadFinish)
 	}
 
 	go s.cleanupLoop()
@@ -151,6 +153,7 @@ func (s *Server) cleanupLoop() {
 		s.db.Delete(&models.Session{}, "expires_at < ?", time.Now())
 		s.db.Delete(&models.DailyDownload{}, "date < ?", time.Now().Format("2006-01-02"))
 		s.cleanupUploadSessions()
+		s.cleanupDirectUploadSessions()
 		s.autoPurgeTrash()
 		time.Sleep(time.Hour)
 	}

@@ -357,6 +357,11 @@ curl -H "Authorization: Bearer &lt;令牌&gt;" \
     <label class="field" id="permLimitField">每日下载次数上限 (0 = 不限制)
       <input id="permLimit" type="number" min="0" value="0">
     </label>
+    <label class="field" id="permOSSDirectField" hidden>匿名用户 OSS 直连总额度 (0 = 全部由服务器中转)
+      <input id="permOSSDirectLimit" type="number" min="0" value="0">
+      <span class="field-help" id="permOSSDirectUsed"></span>
+      <span class="field-help">仅登录管理员可无限直连 OSS；其他登录用户始终由服务器中转。</span>
+    </label>
     <div class="dlg-actions">
       <button class="btn" value="cancel">取消</button>
       <button class="btn primary" value="ok" id="permOk">保存</button>

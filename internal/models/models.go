@@ -29,23 +29,25 @@ type ApiToken struct {
 // Node 是虚拟文件树中的一个节点(文件或文件夹)。
 // 文件内容保存在存储后端(本地磁盘或 OSS), StorageKey 指向实际数据。
 type Node struct {
-	ID          uint       `gorm:"primarykey" json:"id"`
-	ParentID    *uint      `gorm:"index" json:"parent_id"`
-	Name        string     `gorm:"size:255;index" json:"name"`
-	IsDir       bool       `json:"is_dir"`
-	Size        int64      `json:"size"`
-	MimeType    string     `gorm:"size:128" json:"mime_type"`
-	StorageType string     `gorm:"size:16" json:"storage_type"` // local / oss
-	StorageKey  string     `gorm:"size:256" json:"-"`
-	OwnerID     uint       `json:"owner_id"`
-	Access      string     `gorm:"size:16;default:''" json:"access"` // "" 继承父级 / public / login / private
-	DailyLimit  int        `json:"daily_limit"`                      // 每日下载次数上限, 0=不限
-	Downloads   int64      `json:"downloads"`                        // 累计下载次数
-	Deleted     bool       `gorm:"index" json:"-"`
-	TrashRoot   bool       `json:"-"`
-	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID                 uint       `gorm:"primarykey" json:"id"`
+	ParentID           *uint      `gorm:"index" json:"parent_id"`
+	Name               string     `gorm:"size:255;index" json:"name"`
+	IsDir              bool       `json:"is_dir"`
+	Size               int64      `json:"size"`
+	MimeType           string     `gorm:"size:128" json:"mime_type"`
+	StorageType        string     `gorm:"size:16" json:"storage_type"` // local / oss
+	StorageKey         string     `gorm:"size:256" json:"-"`
+	OwnerID            uint       `json:"owner_id"`
+	Access             string     `gorm:"size:16;default:''" json:"access"` // "" 继承父级 / public / login / private
+	DailyLimit         int        `json:"daily_limit"`                      // 每日下载次数上限, 0=不限
+	Downloads          int64      `json:"downloads"`                        // 累计下载次数
+	OSSDirectLimit     int        `json:"-"`                                // 匿名用户可获取 OSS 签名直链的总次数, 0=禁止
+	OSSDirectDownloads int64      `json:"-"`                                // 已签发的匿名 OSS 直链数
+	Deleted            bool       `gorm:"index" json:"-"`
+	TrashRoot          bool       `json:"-"`
+	DeletedAt          *time.Time `json:"deleted_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // DailyDownload 记录某文件某天的下载次数, 用于每日限额。
@@ -101,6 +103,22 @@ type UploadSession struct {
 	UpdatedAt time.Time
 }
 
+// DirectUploadSession 是管理员浏览器直传 OSS 的一次性会话。
+// 服务端只把短时、单对象 PUT 签名交给前端，完成后再校验对象大小并创建 Node。
+type DirectUploadSession struct {
+	ID         string `gorm:"primarykey;size:32"`
+	UserID     uint   `gorm:"index"`
+	ParentID   *uint
+	Name       string `gorm:"size:255"`
+	Size       int64
+	MimeType   string `gorm:"size:128"`
+	StorageKey string `gorm:"size:256;uniqueIndex"`
+	Status     string `gorm:"size:16;index"`
+	ExpiresAt  time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 // AuditLog 操作审计。
 type AuditLog struct {
 	ID        uint      `gorm:"primarykey" json:"id"`
@@ -122,6 +140,7 @@ type Setting struct {
 func All() []any {
 	return []any{
 		&User{}, &Session{}, &ApiToken{}, &Node{}, &DailyDownload{},
-		&Share{}, &Favorite{}, &Recent{}, &UploadSession{}, &AuditLog{}, &Setting{},
+		&Share{}, &Favorite{}, &Recent{}, &UploadSession{}, &DirectUploadSession{},
+		&AuditLog{}, &Setting{},
 	}
 }

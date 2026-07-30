@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/aliyun/aliyun-oss-go-sdk/oss"
 )
@@ -37,13 +39,35 @@ func (o *OSS) Get(key string) (io.ReadCloser, error) {
 	return o.bucket.GetObject(o.key(key))
 }
 
+func (o *OSS) GetRange(key string, start, end int64) (io.ReadCloser, error) {
+	return o.bucket.GetObject(o.key(key), oss.Range(start, end))
+}
+
+func (o *OSS) SignPut(key, contentType string, ttl time.Duration) (string, error) {
+	return o.bucket.SignURL(o.key(key), oss.HTTPPut, int64(ttl/time.Second),
+		oss.ContentType(contentType))
+}
+
+func (o *OSS) Stat(key string) (ObjectInfo, error) {
+	headers, err := o.bucket.GetObjectMeta(o.key(key))
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	size, err := strconv.ParseInt(headers.Get("Content-Length"), 10, 64)
+	if err != nil {
+		return ObjectInfo{}, fmt.Errorf("OSS 返回的对象大小无效: %w", err)
+	}
+	return ObjectInfo{Size: size}, nil
+}
+
 func (o *OSS) Serve(key, filename string, inline bool) (Served, error) {
 	disposition := "attachment"
 	if inline {
 		disposition = "inline"
 	}
 	cd := fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, url.PathEscape(filename))
-	signed, err := o.bucket.SignURL(o.key(key), oss.HTTPGet, 3600,
+	// 直连额度限制的是签名地址签发次数；缩短有效期可降低地址被转发反复使用的风险。
+	signed, err := o.bucket.SignURL(o.key(key), oss.HTTPGet, 300,
 		oss.ResponseContentDisposition(cd))
 	if err != nil {
 		return Served{}, err
